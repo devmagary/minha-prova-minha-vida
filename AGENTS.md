@@ -27,9 +27,9 @@ Plataforma particular de uso global para **elaboração de questões e provas, g
 
 ## Mapa de Pastas e Comandos
 
-*(Será atualizado a cada fase concluída.)*
-
-- `/` — Raiz do repositório, governança (`AGENTS.md`, `.gitignore`, `skills-lock.json`) e scripts globais (`pnpm`).
+- `/` — Raiz do repositório, governança (`AGENTS.md`, `.gitignore`, `skills-lock.json`), monorepo (`package.json`, `pnpm-workspace.yaml`, `turbo.json`, `.npmrc`, `tsconfig.base.json`, `.env.example`).
+  - Comandos raiz: `npm run test` (Vitest via Turborepo), `npm run typecheck`, `npm run build` (usa `pnpm@9.15.4` local de `node_modules/.bin`).
+- `/packages/core` (`@mpmv/core`) — Regras compartilhadas em TS puro: `src/schemas/{layout,question,release}.ts`, `src/grading/{scoreDistributor,evaluator}.ts`, `src/exam/{shuffler,qrCodec}.ts`, testes Vitest em `tests/`.
 - `/.agents/skills/` — Skills locais do projeto instaladas via `find-skills` (versionadas no Git).
 
 ---
@@ -60,8 +60,8 @@ Plataforma particular de uso global para **elaboração de questões e provas, g
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `find-skills` | Local (`~/.agents/skills`) | `C:\Users\devma\.agents\skills\find-skills\SKILL.md` | Descoberta, avaliação de qualidade e instalação de skills por domínio técnico | Executado `npx skills find` (nextjs, expo, supabase, fastapi, typst, opencv, vitest) e `npx skills add -a antigravity -y --copy` para `.agents/skills/` | Fase 0 (`chore(git)`, `chore(skills)`) |
 | `agy-customizations` | Local (Antigravity built-in) | `C:\Users\devma\.gemini\antigravity\builtin\skills\agy-customizations\SKILL.md` | Consultar regras oficiais de descoberta, formato e limite de 24 KB para `AGENTS.md` | Estruturou este `AGENTS.md` único na raiz sem frontmatter e respeitando o limite de 24 KB | Fase 0 (`chore(git)`) |
-| `turborepo-monorepo` | `find-skills` (`.agents/skills`) | `giuseppe-trisciuoglio/developer-kit@turborepo-monorepo` (4.3K installs) | Boas práticas de workspaces `pnpm`, `turbo.json` e `typecheck`/`test` pipeline | Lida na Fase 0 para orientar a Fase 1 (`turbo.json`, `pnpm-workspace.yaml` e dependências `^build`) | Fase 0 → Fase 1 |
-| `vitest` | `find-skills` (`.agents/skills`) | `antfu/skills@vitest` (48.8K installs) | Padrões e configuração de testes unitários em TypeScript | Lida na Fase 0 para estruturar testes do `@mpmv/core` na Fase 1 | Fase 0 → Fase 1 |
+| `turborepo-monorepo` | `find-skills` (`.agents/skills`) | `giuseppe-trisciuoglio/developer-kit@turborepo-monorepo` (4.3K installs) | Boas práticas de workspaces `pnpm`, `turbo.json` e `typecheck`/`test` pipeline | Aplicada no `turbo.json` (`tasks` com `^build` e inputs) e `pnpm-workspace.yaml`; adicionado `pnpm@9.15.4` em `devDependencies` raiz para execução estável no Windows | Fase 1 (`feat(core)`) |
+| `vitest` | `find-skills` (`.agents/skills`) | `antfu/skills@vitest` (48.8K installs) | Padrões e configuração de testes unitários em TypeScript | Aplicada em `packages/core/vitest.config.ts` e 3 suítes (`13` testes passando: layout `0.5cm`, Nota Alvo com cadeado, shuffler, QR HMAC, 4 níveis) | Fase 1 (`feat(core)`) |
 | `supabase-postgres-best-practices` | `find-skills` (`.agents/skills`) | `supabase/agent-skills@supabase-postgres-best-practices` (492.1K installs, oficial) | Modelagem Postgres, índices GIN/B-Tree, RLS e performance | Lida na Fase 0 para desenhar migrations `0001`/`0002` com RLS seguro na Fase 1 | Fase 0 → Fase 1 |
 | `fastapi` | `find-skills` (`.agents/skills`) | `fastapi/fastapi@fastapi` (16.1K installs, oficial) | Estruturação do microserviço Python `services/exam-engine` | Instalada via `find-skills` para consulta nas Fases 2–3 | Fase 0 (Fases 2–3) |
 | `typst` | `find-skills` (`.agents/skills`) | `lucifer1004/claude-skill-typst@typst` (2.2K installs) | Sintaxe Typst, margens de `0,5 cm`, fontes, paginação duplex e SVG | Instalada via `find-skills` para consulta na Fase 2 | Fase 0 (Fase 2) |

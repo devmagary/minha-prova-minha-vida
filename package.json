@@ -1,0 +1,22 @@
+{
+  "name": "minha-prova-minha-vida",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev:web": "turbo run dev --filter=@mpmv/web",
+    "dev:mobile": "turbo run dev --filter=@mpmv/mobile",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "clean": "turbo run clean"
+  },
+  "devDependencies": {
+    "pnpm": "9.15.4",
+    "turbo": "2.5.4",
+    "typescript": "5.8.3"
+  }
+}
