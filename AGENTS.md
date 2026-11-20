@@ -29,7 +29,7 @@ Plataforma particular de uso global para **elaboração de questões e provas, g
 
 *(Será atualizado a cada fase concluída.)*
 
-- `/` — Raiz do repositório, governança (`AGENTS.md`, `.gitignore`) e scripts globais (`pnpm`).
+- `/` — Raiz do repositório, governança (`AGENTS.md`, `.gitignore`, `skills-lock.json`) e scripts globais (`pnpm`).
 - `/.agents/skills/` — Skills locais do projeto instaladas via `find-skills` (versionadas no Git).
 
 ---
@@ -58,5 +58,17 @@ Plataforma particular de uso global para **elaboração de questões e provas, g
 
 | Skill | Origem | Caminho / Pacote | Para que foi usada | Como foi aplicada no projeto | Fase / Commit |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `find-skills` | Local (`~/.agents/skills`) | `C:\Users\devma\.agents\skills\find-skills\SKILL.md` | Descoberta, avaliação de qualidade e instalação de skills por domínio técnico | Definiu protocolo `npx skills find`/`add` e critério de confiabilidade (>=1K installs / fontes oficiais) em `.agents/skills/` | Fase 0 (`chore(git)`) |
+| `find-skills` | Local (`~/.agents/skills`) | `C:\Users\devma\.agents\skills\find-skills\SKILL.md` | Descoberta, avaliação de qualidade e instalação de skills por domínio técnico | Executado `npx skills find` (nextjs, expo, supabase, fastapi, typst, opencv, vitest) e `npx skills add -a antigravity -y --copy` para `.agents/skills/` | Fase 0 (`chore(git)`, `chore(skills)`) |
 | `agy-customizations` | Local (Antigravity built-in) | `C:\Users\devma\.gemini\antigravity\builtin\skills\agy-customizations\SKILL.md` | Consultar regras oficiais de descoberta, formato e limite de 24 KB para `AGENTS.md` | Estruturou este `AGENTS.md` único na raiz sem frontmatter e respeitando o limite de 24 KB | Fase 0 (`chore(git)`) |
+| `turborepo-monorepo` | `find-skills` (`.agents/skills`) | `giuseppe-trisciuoglio/developer-kit@turborepo-monorepo` (4.3K installs) | Boas práticas de workspaces `pnpm`, `turbo.json` e `typecheck`/`test` pipeline | Lida na Fase 0 para orientar a Fase 1 (`turbo.json`, `pnpm-workspace.yaml` e dependências `^build`) | Fase 0 → Fase 1 |
+| `vitest` | `find-skills` (`.agents/skills`) | `antfu/skills@vitest` (48.8K installs) | Padrões e configuração de testes unitários em TypeScript | Lida na Fase 0 para estruturar testes do `@mpmv/core` na Fase 1 | Fase 0 → Fase 1 |
+| `supabase-postgres-best-practices` | `find-skills` (`.agents/skills`) | `supabase/agent-skills@supabase-postgres-best-practices` (492.1K installs, oficial) | Modelagem Postgres, índices GIN/B-Tree, RLS e performance | Lida na Fase 0 para desenhar migrations `0001`/`0002` com RLS seguro na Fase 1 | Fase 0 → Fase 1 |
+| `fastapi` | `find-skills` (`.agents/skills`) | `fastapi/fastapi@fastapi` (16.1K installs, oficial) | Estruturação do microserviço Python `services/exam-engine` | Instalada via `find-skills` para consulta nas Fases 2–3 | Fase 0 (Fases 2–3) |
+| `typst` | `find-skills` (`.agents/skills`) | `lucifer1004/claude-skill-typst@typst` (2.2K installs) | Sintaxe Typst, margens de `0,5 cm`, fontes, paginação duplex e SVG | Instalada via `find-skills` para consulta na Fase 2 | Fase 0 (Fase 2) |
+| `computer-vision-opencv` | `find-skills` (`.agents/skills`) | `mindrally/skills@computer-vision-opencv` (4K installs) | Limiarização adaptativa, detecção de contornos fiduciais e homografia OMR | Instalada via `find-skills` para consulta na Fase 3 | Fase 0 (Fase 3) |
+| `vercel-react-best-practices` | `find-skills` (`.agents/skills`) | `vercel-labs/agent-skills@vercel-react-best-practices` (916.6K installs, oficial) | Performance React/Next.js e eliminação de waterfalls | Instalada via `find-skills` para consulta na Fase 4 | Fase 0 (Fase 4) |
+| `nextjs-app-router-patterns` | `find-skills` (`.agents/skills`) | `wshobson/agents@nextjs-app-router-patterns` (34.4K installs) | Server Components, Route Handlers e rotas públicas/autenticadas | Instalada via `find-skills` para consulta na Fase 4 | Fase 0 (Fase 4) |
+| `vercel-react-native-skills` | `find-skills` (`.agents/skills`) | `vercel-labs/agent-skills@vercel-react-native-skills` (284K installs, oficial) | Boas práticas de React Native / listas e performance no celular | Instalada via `find-skills` para consulta na Fase 5 | Fase 0 (Fase 5) |
+| `expo-router` | `find-skills` (`.agents/skills`) | `expo/skills@expo-router` (34.8K installs, oficial) | Navegação por abas/rotas no app Android e iOS com Expo Router | Instalada via `find-skills` para consulta na Fase 5 | Fase 0 (Fase 5) |
+| `expo-native-ui` | `find-skills` (`.agents/skills`) | `expo/skills@expo-native-ui` (39.9K installs, oficial) | Componentes nativos de interface Expo Android/iOS | Instalada via `find-skills` para consulta na Fase 5 | Fase 0 (Fase 5) |
+| `expo-data-fetching` | `find-skills` (`.agents/skills`) | `expo/skills@expo-data-fetching` (34.7K installs, oficial) | Sincronização de dados e fila offline no app Expo | Instalada via `find-skills` para consulta na Fase 5 | Fase 0 (Fase 5) |
