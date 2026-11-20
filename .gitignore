@@ -1,0 +1,39 @@
+# Dependencias Node / pnpm
+node_modules/
+.pnpm-store/
+
+# Builds e caches
+.next/
+out/
+dist/
+build/
+.turbo/
+.expo/
+web-build/
+*.tsbuildinfo
+
+# Variaveis de ambiente e segredos
+.env
+.env.local
+.env.*.local
+
+# Python / Docker Exam Engine
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+services/exam-engine/tmp/
+
+# Storage local de desenvolvimento e logs
+apps/web/.local-storage/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Sistema operacional e IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
