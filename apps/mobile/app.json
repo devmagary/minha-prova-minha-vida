@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Minha Prova Minha Vida",
+    "slug": "minha-prova-minha-vida",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "mpmv",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.minhaprova.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "A câmera é usada para ler o QR Code e corrigir o cartão-resposta OMR."
+      }
+    },
+    "android": {
+      "package": "app.minhaprova.mobile",
+      "permissions": [
+        "CAMERA",
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permita o acesso à câmera para escanear o QR Code e as bolhas OMR das provas."
+        }
+      ],
+      "expo-sqlite"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
