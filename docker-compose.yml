@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mpmv-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mpmv
+      POSTGRES_PASSWORD: mpmv_dev_password
+      POSTGRES_DB: mpmv
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./supabase/migrations/0001_initial_schema.sql:/docker-entrypoint-initdb.d/01_initial_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mpmv -d mpmv"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  exam-engine:
+    build:
+      context: ./services/exam-engine
+      dockerfile: Dockerfile
+    container_name: mpmv-exam-engine
+    restart: unless-stopped
+    environment:
+      EXAM_ENGINE_SECRET: ${EXAM_ENGINE_SECRET:-troque-por-um-token-interno-forte}
+      QR_HMAC_SECRET: ${QR_HMAC_SECRET:-troque-por-um-segredo-hex-forte-de-64-caracteres}
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:
