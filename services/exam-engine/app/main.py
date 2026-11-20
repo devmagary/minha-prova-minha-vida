@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import time
 from typing import Annotated
 
 import pypdfium2 as pdfium
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
 
-from app.models import AnswerSheetOnlyRequest, ExamCompileRequest
+from app.models import AnswerSheetOnlyRequest, ExamCompileRequest, OMRGradeResponse
+from app.omr import grade_omr_image
 from app.pdf.typst_builder import compile_answer_sheets_only_pdf, compile_exam_pdf
 
 
@@ -105,3 +107,46 @@ async def compile_answer_sheets(req: AnswerSheetOnlyRequest, _: EngineAuthDep) -
             "Content-Disposition": 'inline; filename="gabaritos.pdf"',
         },
     )
+
+
+@app.post("/v1/omr/grade", response_model=OMRGradeResponse)
+async def grade_omr_endpoint(
+    _: EngineAuthDep,
+    file: Annotated[UploadFile, File()],
+    qrHmacSecret: Annotated[str | None, Form()] = None,
+    tfScoringMode: Annotated[str | None, Form()] = None,
+    questionsSpecJson: Annotated[str | None, Form()] = None,
+    answerKeyJson: Annotated[str | None, Form()] = None,
+) -> OMRGradeResponse:
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Arquivo de imagem vazio.")
+
+    secret = (qr_secret_env := os.getenv("QR_HMAC_SECRET", "").strip()) if qrHmacSecret is None else qrHmacSecret
+    if qrHmacSecret is not None and qrHmacSecret == "":
+        secret = qr_secret_env
+
+    questions_spec = None
+    if questionsSpecJson:
+        try:
+            questions_spec = json.loads(questionsSpecJson)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="questionsSpecJson invalido.") from exc
+
+    answer_key = None
+    if answerKeyJson:
+        try:
+            answer_key = json.loads(answerKeyJson)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="answerKeyJson invalido.") from exc
+
+    try:
+        return grade_omr_image(
+            image_bytes=image_bytes,
+            qr_hmac_secret=secret or None,
+            tf_scoring_mode_override=tfScoringMode,
+            questions_spec_override=questions_spec,
+            answer_key_override=answer_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

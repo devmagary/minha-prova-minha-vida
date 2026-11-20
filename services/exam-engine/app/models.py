@@ -120,6 +120,8 @@ class OMRQuestionGrade(BaseModel):
 class OMRGradeResponse(BaseModel):
     success: bool
     variationCode: str | None = None
+    jobCode: str | None = None
+    qrRaw: str | None = None
     qrValid: bool = False
     qrReason: str | None = None
     fiducialsFound: bool = False
