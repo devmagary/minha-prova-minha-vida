@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.ProseMirror img {
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  margin: 0.5rem auto;
+  display: block;
+}

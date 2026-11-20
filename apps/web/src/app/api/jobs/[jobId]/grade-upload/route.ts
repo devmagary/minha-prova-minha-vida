@@ -1,0 +1,85 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
+import { callEngineOmrGrade } from "@/lib/engine";
+import { getPrintJobDetails, upsertGradingSubmission } from "@/lib/store";
+
+export async function POST(req: NextRequest, { params }: { params: { jobId: string } }) {
+  const user = await getAuthenticatedTeacher(req);
+  if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+
+  try {
+    const details = await getPrintJobDetails(params.jobId);
+    if (!details) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
+
+    const form = await req.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) {
+      return NextResponse.json({ error: "Envie a imagem do cartão-resposta." }, { status: 400 });
+    }
+
+    const studentIdOverride = (form.get("studentId")?.toString() || "").trim() || null;
+    const discursiveRaw = form.get("discursiveScore")?.toString();
+    const discursiveScore = discursiveRaw ? Number(discursiveRaw) || 0 : 0;
+
+    const omr = await callEngineOmrGrade({
+      fileBlob: file,
+      fileName: file.name || "scan.jpg",
+      qrHmacSecret: getQrHmacSecret(),
+      tfScoringMode: details.job.tfScoringMode,
+    });
+
+    if (!omr.success || !omr.variationCode) {
+      return NextResponse.json(
+        {
+          error: omr.warnings[0] || "Não foi possível ler o QR/gabarito desta foto.",
+          omr,
+        },
+        { status: 422 },
+      );
+    }
+
+    const variation = details.variations.find(
+      (v) => v.variationCode.toLowerCase() === omr.variationCode!.toLowerCase(),
+    );
+    if (!variation) {
+      return NextResponse.json(
+        { error: `Variação '${omr.variationCode}' não pertence ao lote ${details.job.publicJobCode}.`, omr },
+        { status: 404 },
+      );
+    }
+
+    const totalMax = Number(
+      variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
+    );
+    const objectiveScore = Number(omr.objectiveScore.toFixed(2));
+    const finalScore = Number((objectiveScore + discursiveScore).toFixed(2));
+    const resolvedStudentId = studentIdOverride ?? variation.studentId ?? omr.student?.id ?? null;
+
+    const submission = await upsertGradingSubmission({
+      ownerEmail: user.email,
+      printJobId: details.job.id,
+      variationId: variation.id,
+      variationCode: variation.variationCode,
+      studentId: resolvedStudentId,
+      studentName: omr.student?.name ?? null,
+      enrollmentCode: omr.student?.code ?? null,
+      detectedAnswers: omr.questions,
+      manualOverrides: {},
+      objectiveScore,
+      discursiveScore,
+      finalScore,
+      maxScore: totalMax > 0 ? totalMax : omr.maxObjectiveScore,
+      scanImageBase64: omr.annotatedImageBase64
+        ? `data:image/jpeg;base64,${omr.annotatedImageBase64}`
+        : null,
+      status: omr.needsReview ? "pending_review" : "confirmed",
+    });
+
+    return NextResponse.json({ submission, omr });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Falha na correção OMR." },
+      { status: 500 },
+    );
+  }
+}

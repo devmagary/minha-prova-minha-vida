@@ -1,0 +1,304 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Download } from "lucide-react";
+import { TeacherShell } from "@/components/TeacherShell";
+import type { ClassDTO } from "@/lib/types";
+
+interface KeyRow {
+  order: number;
+  type: "mc" | "tf";
+  points: number;
+  nItems: number;
+  correctIndex: number;
+  tfKey: boolean[];
+}
+
+export default function SoGabaritoPage() {
+  const [title, setTitle] = useState("Cartão-Resposta Simulado");
+  const [cardsPerPage, setCardsPerPage] = useState<1 | 2 | 4>(2);
+  const [paperSize, setPaperSize] = useState<"a4" | "letter" | "legal" | "a5">("a4");
+  const [classes, setClasses] = useState<Array<ClassDTO & { studentCount: number }>>([]);
+  const [classId, setClassId] = useState("");
+  const [copiesCount, setCopiesCount] = useState(4);
+  const [rows, setRows] = useState<KeyRow[]>(() =>
+    Array.from({ length: 5 }, (_, idx) => ({
+      order: idx + 1,
+      type: "mc",
+      points: 2,
+      nItems: 5,
+      correctIndex: 0,
+      tfKey: [true, false, true],
+    })),
+  );
+  const [loading, setLoading] = useState(false);
+  const [resultInfo, setResultInfo] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    void fetch("/api/classes")
+      .then((r) => (r.ok ? r.json() : { classes: [] }))
+      .then((d: { classes: Array<ClassDTO & { studentCount: number }> }) => setClasses(d.classes));
+  }, []);
+
+  function updateCount(nextCount: number) {
+    const clamped = Math.max(1, Math.min(30, nextCount));
+    setRows((prev) => {
+      if (clamped <= prev.length) return prev.slice(0, clamped);
+      const extra: KeyRow[] = Array.from({ length: clamped - prev.length }, (_, i) => ({
+        order: prev.length + i + 1,
+        type: "mc",
+        points: 1,
+        nItems: 5,
+        correctIndex: 0,
+        tfKey: [true, false, true],
+      }));
+      return [...prev, ...extra];
+    });
+  }
+
+  async function handleGenerate(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setErrorMsg("");
+    setResultInfo("");
+    try {
+      const res = await fetch("/api/answer-sheets/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          cardsPerPage,
+          paperSize,
+          classId: classId || null,
+          copiesCount,
+          questions: rows.map((r) => ({
+            order: r.order,
+            type: r.type,
+            points: r.points,
+            nItems: r.nItems,
+            correctIndex: r.correctIndex,
+            tfKey: r.tfKey.slice(0, r.nItems),
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        pdfBase64?: string;
+        pageCount?: number;
+        job?: { publicJobCode: string };
+        error?: string;
+      };
+      if (!res.ok || !data.pdfBase64) {
+        setErrorMsg(data.error || "Erro ao gerar cartão-resposta (verifique se Exam Engine está rodando).");
+        return;
+      }
+
+      const bytes = Uint8Array.from(atob(data.pdfBase64), (c) => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `so-gabarito-${data.job?.publicJobCode || "lote"}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setResultInfo(
+        `Lote ${data.job?.publicJobCode} gerado (${data.pageCount ?? 1} página(s)). Já disponível em Correções.`,
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <TeacherShell
+      title="Modo Só Gabarito"
+      subtitle="Imprima 1, 2 ou 4 cartões-resposta OMR com QR Code assinado por folha."
+    >
+      <form onSubmit={handleGenerate} className="space-y-5">
+        <div className="bg-white rounded-xl border border-slate-200 p-5 grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Título</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Cartões por folha
+            </label>
+            <select
+              value={cardsPerPage}
+              onChange={(e) => setCardsPerPage(Number(e.target.value) as 1 | 2 | 4)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value={1}>1 por folha</option>
+              <option value={2}>2 por folha</option>
+              <option value={4}>4 por folha</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Papel</label>
+            <select
+              value={paperSize}
+              onChange={(e) => setPaperSize(e.target.value as "a4" | "letter" | "legal" | "a5")}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="a4">A4</option>
+              <option value="letter">Carta</option>
+              <option value="legal">Ofício</option>
+              <option value="a5">A5</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Qtd. Questões</label>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={rows.length}
+              onChange={(e) => updateCount(Number(e.target.value))}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Modo Nominal (Turma) ou Avulso
+            </label>
+            <select
+              value={classId}
+              onChange={(e) => setClassId(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="">Cartões Avulsos (vínculo na correção)</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Nominal: {c.name} ({c.studentCount} alunos)
+                </option>
+              ))}
+            </select>
+          </div>
+          {!classId ? (
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Qtd. Cartões Avulsos
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={copiesCount}
+                onChange={(e) => setCopiesCount(Math.max(1, Number(e.target.value)))}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2.5">
+          <h3 className="text-sm font-bold text-slate-800 mb-2">Gabarito Oficial do Lote</h3>
+          {rows.map((r, idx) => (
+            <div key={r.order} className="flex flex-wrap items-center gap-3 py-2 border-b border-slate-100">
+              <span className="w-10 font-mono text-xs font-bold">Q.{r.order}</span>
+              <select
+                value={r.type}
+                onChange={(e) => {
+                  const t = e.target.value as "mc" | "tf";
+                  setRows((prev) =>
+                    prev.map((row, i) =>
+                      i === idx ? { ...row, type: t, nItems: t === "mc" ? 5 : 3 } : row,
+                    ),
+                  );
+                }}
+                className="border border-slate-300 rounded px-2 py-1 text-xs"
+              >
+                <option value="mc">Múltipla Escolha</option>
+                <option value="tf">V / F</option>
+              </select>
+              <input
+                type="number"
+                step="0.25"
+                min={0}
+                value={r.points}
+                onChange={(e) => {
+                  const p = Number(e.target.value);
+                  setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, points: p } : row)));
+                }}
+                className="w-20 border border-slate-300 rounded px-2 py-1 text-xs"
+                title="Pontuação"
+              />
+              {r.type === "mc" ? (
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: r.nItems }, (_, optIdx) => (
+                    <button
+                      key={optIdx}
+                      type="button"
+                      onClick={() =>
+                        setRows((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, correctIndex: optIdx } : row)),
+                        )
+                      }
+                      className={`w-7 h-7 rounded-full text-xs font-bold border ${
+                        r.correctIndex === optIdx
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-slate-700 border-slate-300"
+                      }`}
+                    >
+                      {String.fromCharCode(65 + optIdx)}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  {Array.from({ length: r.nItems }, (_, subIdx) => (
+                    <button
+                      key={subIdx}
+                      type="button"
+                      onClick={() =>
+                        setRows((prev) =>
+                          prev.map((row, i) => {
+                            if (i !== idx) return row;
+                            const nextTf = [...row.tfKey];
+                            nextTf[subIdx] = !nextTf[subIdx];
+                            return { ...row, tfKey: nextTf };
+                          }),
+                        )
+                      }
+                      className={`px-2 py-1 rounded text-xs font-bold border ${
+                        r.tfKey[subIdx]
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-amber-600 text-white border-amber-600"
+                      }`}
+                    >
+                      {String.fromCharCode(97 + subIdx)}:{r.tfKey[subIdx] ? "V" : "F"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {errorMsg ? (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{errorMsg}</div>
+        ) : null}
+        {resultInfo ? (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+            {resultInfo}
+          </div>
+        ) : null}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-lg text-sm font-semibold disabled:opacity-50"
+        >
+          <Download className="w-4 h-4" />
+          {loading ? "Compilando Cartões..." : "Gerar PDF Só Gabarito"}
+        </button>
+      </form>
+    </TeacherShell>
+  );
+}
