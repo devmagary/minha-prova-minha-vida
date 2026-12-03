@@ -183,3 +183,120 @@ PRONTO QUANDO: as três verificações passarem (Crítico independente mobile se
 AMBIENTE MOBILE
 
 SO Windows 11 (`NT 10.0.26300.0`), Node `v24.19.0`, `pnpm@9.15.4` local (`.\node_modules\.bin\pnpm.cmd`), Python `.venv` `3.14.7`, Chrome headless CDP para viewport mobile `390×844`, Git `2.55.0`. Instalações `pnpm` rodam com `BypassSandbox: true`; guarde scripts, evidências e pacotes do crítico em `trabalho/`.
+
+---
+
+# Parte 3 — Experiência Escolar Zero-Config (Web + Mobile + Vercel)
+
+Refatore toda a camada de interface, mensagens e conectividade de **Minha Prova Minha Vida** (`apps/web` em Next.js 14 e `apps/mobile` em Expo SDK 58 para Android, iOS e Expo Web) para **linguagem 100% escolar e conexão automática invisível com o servidor na Vercel**. O produto precisa atingir simplicidade de uso equivalente a aplicativos educacionais de massa (como Google Sala de Aula / Kahoot), permitindo que qualquer professor — sem nenhum conhecimento técnico de servidores, URLs, chaves criptográficas ou siglas de engenharia — baixe o aplicativo, entre apenas com e-mail/senha ou Google e crie, imprima e corrija provas de ponta a ponta sem configurar nada.
+
+## PRIORIDADES — EXPERIÊNCIA ESCOLAR (nesta ordem, quando entrarem em conflito)
+
+1. **Confiabilidade OMR / Offline / PDF sem regressões:** Preservar `100%` da acurácia de leitura, fila offline, compressão `<= 350 KB`, paginação PDF e todas as APIs/contratos existentes.
+2. **Simplicidade zero-config para o professor:** Zero termos técnicos de engenharia, zero URLs de servidor visíveis e zero campos de segredo/chave nas telas do professor.
+3. **Conexão transparente com a Vercel em produção (e detecção local automática em dev):** O build de produção aponta sozinho para a URL oficial da Vercel (`EXPO_PUBLIC_APP_URL` em `eas.json`) e sincroniza silenciosamente a chave de validação do QR Code após o login autenticado.
+4. **Polimento visual e clareza didática:** Microcopy direta em português escolar, botões e alertas autoexplicativos, e consistência terminológica entre Web e Mobile.
+
+## RESTRIÇÕES — EXPERIÊNCIA ESCOLAR
+
+Tecnologia e dependências: Manter a stack atual do monorepo (`packages/core`, `apps/web` em Next.js `14.2.28` + React `18.3.1`, `apps/mobile` em Expo SDK `58.1.1` + React `19.3.0` + RN `0.88.1` isolados via `.npmrc`, `services/exam-engine` Python/FastAPI/Typst/OpenCV). Não adicionar bibliotecas pesadas nem alterar schema do banco de dados ou URLs internas das rotas (`/api/*`, `/questoes`, `/turmas`, `/avaliacoes`, `/so-gabarito`, `/correcoes`, `/resultado`).
+
+Origem de dados e recursos:
+- **Endereço do servidor (`apps/mobile/src/lib/settings.ts`):**
+  - Em **produção (`!__DEV__`)**: usar automaticamente `process.env.EXPO_PUBLIC_APP_URL` embutida no build EAS (`eas.json` com placeholder configurável ex.: `https://minha-prova-minha-vida.vercel.app`), sem jamais pedir URL ao professor.
+  - Em **desenvolvimento local (`__DEV__` ou Expo Web local)**: detectar automaticamente o servidor local via `EXPO_PUBLIC_APP_URL`, `Constants.expoConfig?.hostUri` (derivando `http://<IP-LAN>:3000` automaticamente no Expo Go) ou `window.location.hostname` no Web (`http://<host>:3000`).
+  - **Menu oculto de desenvolvedor (escape hatch):** 5 toques consecutivos na versão do aplicativo na aba `Conta` revelam um modal/seção oculta de diagnóstico onde desenvolvedores podem sobrescrever temporariamente o endereço do servidor de teste ou restaurar o padrão da Vercel. Professores comuns nunca veem esse campo.
+- **Chave de validação dos QR Codes (invisível ao professor):**
+  - Remover totalmente o campo `"Segredo HMAC-SHA256 dos QR Codes"` da UI mobile.
+  - Endpoints autenticados de sessão do professor (`/api/auth/login`, `/api/auth/register` e `/api/auth/me` em `apps/web`) passam a retornar `qrVerificationKey` (valor interno do `QR_HMAC_SECRET` do servidor) exclusivamente para professores autenticados; o app mobile salva essa chave silenciosamente no armazenamento local (`SQLite` nativo / `localStorage` Web) no login/boot para validar QR Codes offline em `< 5 ms`, com fallback interno em `EXPO_PUBLIC_QR_HMAC_SECRET`.
+
+Formato de entrega: Commits atômicos em PT-BR na branch `main` (working tree limpo), `eas.json` preparado com `EXPO_PUBLIC_APP_URL` nos perfis `preview`/`production`, e relatórios/evidências salvos em `trabalho/`. Informe contagem de termos técnicos proibidos nas telas renderizadas (`0`), contagem de campos técnicos no Login/Conta mobile (`0`), e tamanho/status dos builds Web e Mobile.
+
+Engenharia e runtime: Preservar `100%` dos contratos internos de API, autenticação (cookie HttpOnly + Bearer + Google OAuth PKCE), RLS por `owner_email`, CORS positivo/negativo em `apps/web/src/middleware.ts`, compressão automática `<= 350 KB` e validação HMAC-SHA256 em JS puro.
+
+Originalidade e referências: Seguir a régua de clareza escolar do **Dicionário Escolar Unificado** definido abaixo em 100% dos arquivos de interface (`apps/web/src/app/**`, `apps/web/src/components/**`, `apps/mobile/app/**` e mensagens de erro em `apps/mobile/src/lib/**`).
+
+## ALVO — EXPERIÊNCIA ESCOLAR
+
+Ambiente alvo: Painel Web em navegadores desktop/mobile modernos (hospedado na **Vercel** em produção e `localhost:3000` em testes) e App Mobile Android/iOS/Expo Web (`390×844`), integrados ao motor PDF/OMR.
+
+Metas mensuráveis (SLA):
+- **Zero Jargão Técnico na Interface:** `0` ocorrências de termos técnicos proibidos (`OMR`, `Homografia`, `fiduciais`, `HMAC`, `SHA-256`, `SQLite`, `localStorage`, `TipTap`, `LaTeX`, `HTTP 4xx/5xx`, `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, `URL do Servidor`, `URL Base`, `API Web`, `Segredo HMAC`, `cold start`, `Duplex`, `payload`, tamanho técnico em `KB`) em qualquer texto visível ao professor nas telas renderizadas Web e Mobile.
+- **Zero Configuração Técnica no Mobile:** `0` campos de URL ou segredo no Login e na tela `Conta` em modo normal.
+- **SLAs Técnicos Mantidos:** QR HMAC JS puro `< 5 ms`, compressão de foto `<= 350 KB`, correção ponta a ponta `< 1.500 ms` com `100%` de acurácia, `0` erros de console e `0` exceções não tratadas.
+
+## ESPECIFICAÇÃO — EXPERIÊNCIA ESCOLAR
+
+Núcleo funcional (em 3 ondas):
+
+1. **Onda U1 — Conectividade Zero-Config Vercel + Sincronização Invisível da Chave QR:**
+   - Atualizar `apps/web/src/app/api/auth/{login,register,me}/route.ts` para incluir `qrVerificationKey` na resposta autenticada do professor.
+   - Atualizar `apps/mobile/src/lib/settings.ts` com resolução automática de servidor (`resolveDefaultApiBaseUrl()` usando `EXPO_PUBLIC_APP_URL` em produção, `expo-constants` `hostUri` em Expo Go local e `window.location.hostname` em Expo Web), mais persistência de override apenas quando ativado pelo menu oculto de desenvolvedor.
+   - Atualizar `apps/mobile/src/lib/api.ts` para consumir e salvar automaticamente `qrVerificationKey` no login/cadastro/`testServerConnection` e traduzir todos os erros de rede/HTTP em mensagens humanas amigáveis em português escolar (ex.: `"O sistema está iniciando, aguarde alguns segundos..."`, `"Sem conexão com a internet."`, `"Não foi possível concluir agora. Tente novamente."`).
+   - Atualizar `apps/mobile/eas.json` com `env.EXPO_PUBLIC_APP_URL` configurado nos perfis `preview` e `production`.
+
+2. **Onda U2 — Redesenho Zero-Config e Linguagem Escolar no App Mobile (`apps/mobile`):**
+   - **Login (`app/(auth)/login.tsx`):** Remover completamente o campo `"URL do Servidor Web"`. Exibir apenas abas `Entrar / Criar Conta / Recuperar`, campos `E-mail`, `Senha` (com ícone de exibir/ocultar), `Nome` (no cadastro), botão `Entrar` e `Entrar com o Google` (mensagem amigável caso OAuth não esteja habilitado, sem citar `EXPO_PUBLIC_SUPABASE_URL`).
+   - **Corretor por Câmera (`app/(tabs)/scanner.tsx`):** Renomear título/aba para **`Corrigir`** / **`Corretor de Provas`**. Substituir jargões:
+     - `"Scanner OMR (Upload de Foto / Galeria)"` → **`Corrigir por Foto da Galeria`**
+     - `"Alinhe os 4 quadrados fiduciais dentro da moldura"` → **`Enquadre os 4 quadrados pretos dos cantos da folha`**
+     - `"Recorte OMR Auditável (Homografia)"` → **`Conferência das Marcações`**
+     - `"Foto: 329.7 KB (<= 350 KB)"` / `"Última foto: 329.7 KB"` → **`Foto pronta para envio`** (sem exibir `KB`)
+     - `"Acordando motor OMR e corrigindo..."` → **`Corrigindo cartão-resposta...`**
+     - `"Modo Offline (SQLite)"` → **`Sem internet (salvo no celular)`**
+     - `"Lote para correção por foto:"` → **`Qual prova você vai corrigir?`**
+     - Modal `"Vínculo de Aluno & Discursiva"` → **`Identificar Aluno e Nota Discursiva`**
+   - **Fila de Envio (`app/(tabs)/queue.tsx`):** Renomear título/aba para **`Envios`** / **`Fila de Envio`**; explicar claramente: `"Fotos tiradas sem internet ficam guardadas aqui e são enviadas automaticamente quando a conexão voltar."`
+   - **Provas (`app/(tabs)/exams.tsx`):** Renomear para **`Provas`** / **`Provas e Notas`**; trocar `"variações"` por **`modelos`** (ex.: `2 modelos · 1 corrigida`), `"Código do lote"` por **`Código da prova`**, `"Ver PINs"` por **`Ver Códigos dos Alunos`**.
+   - **Conta (`app/(tabs)/config.tsx` e `_layout.tsx`):** Renomear última aba de `Config` para **`Conta`** (`Minha Conta`). Remover completamente os campos `URL Base da API Web` e `Segredo HMAC-SHA256 dos QR Codes`, além do texto `Web localStorage (Preview)` / `SQLite Nativo`. Exibir apenas: nome/e-mail conectado, status simples (`Conectado` / `Sem internet — fotos salvas no aparelho`), botão **`Verificar Conexão`**, botão **`Sair da Conta`** e rodapé discreto com versão do app (ex.: `Versão 1.0`). **5 toques** na versão abrem o painel oculto de desenvolvedor (com campo de URL de teste + botão restaurar padrão).
+
+3. **Onda U3 — Linguagem 100% Escolar em Todo o Painel Web e Portal do Aluno (`apps/web`):**
+   - Revisar todos os textos visíveis em `apps/web/src/components/**` e `apps/web/src/app/**` (`/login`, `/questoes`, `/turmas`, `/avaliacoes`, `/avaliacoes/[id]`, `/so-gabarito`, `/correcoes`, `/correcoes/[jobId]`, `/resultado`):
+     - Aplicar o **Dicionário Escolar Unificado**:
+       - `OMR` / `Scanner OMR` / `cartões OMR` → **`Correção Automática`** / **`Cartão-Resposta`**
+       - `Homografia` / `Recorte OMR` → **`Conferência das Marcações`**
+       - `Fiduciais` → **`Marcas dos cantos da folha`**
+       - `TipTap + $LaTeX$` / `LaTeX` → **`Fórmulas Matemáticas`** (mantendo intactos todos os botões visuais de fração, raiz, potência, matriz e símbolos com rótulos em português simples)
+       - `Duplex` → **`Impressão Frente e Verso`**
+       - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` → mensagem humana simples (`"O login com Google não está disponível neste ambiente. Use seu e-mail e senha acima."`)
+       - `KB` / `<= 350 KB` → **`Imagem otimizada automaticamente`**
+       - `Lote` → **`Prova Aplicada`** (ou **`Aplicação`**)
+       - `Variação` → **`Modelo da Prova`**
+       - `Preview` → **`Pré-visualização`**
+       - Mensagens de erro `HTTP` / técnicas → mensagens claras para professores.
+     - **Preservar os nomes dos 5 modos de impressão** (`Padrão 2 Colunas`, `Padrão 1 Coluna`, `Econômico`, `Ultra-Compacto`, `Acessibilidade`), enriquecendo-os com descrições diretas de sala de aula (ex.: `Ultra-Compacto — margens mínimas de 0,5 cm para economizar papel`).
+
+Comportamento e regras: Toda lógica funcional (compilação PDF, 5 presets, distribuição de notas com cadeado, embaralhamento, QR HMAC, leitura OMR, fila offline, vínculo avulso, nota discursiva, 4 níveis de liberação e consulta do aluno por matrícula/PIN) permanece idêntica em comportamento, mudando apenas a clareza da comunicação e a automação da conexão.
+
+Qualidade e acabamento: Todo professor leigo consegue entender qualquer tela em menos de 5 segundos sem consultar manual técnico. Nenhuma sigla de programação, variável de ambiente, protocolo de rede ou detalhe de armazenamento interno aparece na interface normal.
+
+Robustez e casos de borda:
+- **Invariante U1 (Zero Jargão):** Scanner automatizado sobre o `document.body.innerText` de todas as telas Web e Mobile renderizadas deve retornar `0` violações da lista de termos técnicos proibidos.
+- **Invariante U2 (Zero-Config Login):** A tela de login mobile renderiza exatamente 2 inputs no modo `Entrar` (`E-mail` e `Senha`) e nenhum input de URL; a aba `Conta` renderiza `0` inputs visíveis por padrão.
+- **Invariante U3 (Chave QR Automática):** Após login autenticado, o app mobile recebe e salva `qrVerificationKey` automaticamente e valida QR Codes offline com `100%` de paridade sem nunca expor o segredo na tela.
+- **Invariante U4 (Menu Oculto de Desenvolvedor):** O painel oculto só abre após 5 toques na versão do app em `Conta` e permite restaurar a URL padrão com 1 clique.
+
+Limites do escopo: Não alterar rotas URL, estrutura do banco PostgreSQL, motor Python `services/exam-engine` nem nomes internos de campos JSON já consumidos pelas APIs (apenas adicionar o campo opcional `qrVerificationKey` nas respostas autenticadas de auth).
+
+## INTERFACES E INTERAÇÃO — EXPERIÊNCIA ESCOLAR
+
+- **App Mobile (`apps/mobile`):** Login limpo (E-mail + Senha + Google) → 4 abas intuitivas: **`Corrigir`**, **`Envios`** (com badge de pendentes), **`Provas`** e **`Conta`** (com menu oculto de desenvolvedor via 5 toques na versão).
+- **Painel Web (`apps/web`):** Navegação e páginas existentes (`/login`, `/questoes`, `/turmas`, `/avaliacoes`, `/avaliacoes/[id]`, `/so-gabarito`, `/correcoes`, `/correcoes/[jobId]`, `/resultado`) com textos 100% em linguagem escolar.
+
+## VERIFICAÇÃO — EXPERIÊNCIA ESCOLAR
+
+## Crítico independente (Persona Professor Leigo — Web + Mobile): um subagente separado, novo a cada rodada, atuando como **professor de escola sem conhecimento técnico**, que vê SÓ capturas de tela reais de TODAS as telas Web (Login, Questões, Turmas, Avaliações/Montador, Só Gabarito, Correções, Portal do Aluno `/resultado`) e TODAS as telas Mobile (`390×844`: Login sem URL, Corrigir, Conferência das Marcações, Identificar Aluno/Discursiva, Fila de Envio pendente/sincronizada/vazia, Provas com códigos dos alunos e Conta sem URL/segredo), mais o relatório do scanner automático de jargões e os logs brutos de testes, nunca o código-fonte nem o raciocínio. Entregue a ele o pacote em `trabalho/critico-escolar-rodada-N/`. Escala: `"grave"` é qualquer campo de URL/segredo exposto ao professor, termo técnico bloqueado visível na tela, erro de console/funcional ou regressão de OMR/PDF/Offline; `"médio"` é frase confusa/técnica para um professor comum, texto truncado/desalinhado ou inconsistência entre Web e Mobile; `"menor"` é ajuste fino de microcopy. Itere até ele não apontar nada acima de `"menor"`.
+
+## Desempenho e métricas (Experiência Escolar): executar verificação automatizada gravando `trabalho/relatorio-verificacao-escolar.md`. Informe contagem de violações do scanner de jargões em Web + Mobile (`0`), contagem de campos técnicos visíveis no Login/Conta mobile (`0`), verificação da sincronização automática de `qrVerificationKey` no login, latências QR (`< 5 ms`) e OMR E2E (`< 1.500 ms`), acurácia OMR (`100%`), erros de console (`0`) e resultados das suítes (`expo-doctor`, `expo export --platform all`, `typecheck`, `@mpmv/core`, `@mpmv/mobile`, `pytest`, `next build`).
+
+Testes funcionais (Experiência Escolar + Regressão):
+1. Scanner automatizado de zero jargão técnico passando em todas as telas renderizadas Web e Mobile (`0` violações).
+2. Teste E2E Mobile (`trabalho/run_mobile_verification.mjs`) atualizado provando: login sem digitar URL, recebimento automático de `qrVerificationKey`, correção com compressão `<= 350 KB`, modal de aluno/discursiva, fila offline completa (badge `1` -> sincronizada -> limpa), troca de liberação, aba `Conta` sem URL/segredo e abertura do menu oculto após 5 toques na versão.
+3. Teste E2E Web capturando todas as páginas principais (`/login`, `/questoes`, `/turmas`, `/avaliacoes/[id]`, `/so-gabarito`, `/correcoes/[jobId]`, `/resultado`) com `0` erros de console e `0` jargões técnicos.
+4. Regressão completa: `npx --yes expo-doctor` (`20/20`), `expo export --platform all`, `pnpm -r typecheck` (`3/3`), `@mpmv/core test` (`13/13`), `@mpmv/mobile test` (incluindo testes da detecção automática de servidor e chave QR), `pytest` (`6/6`) e `next build`.
+
+PRONTO QUANDO: as três verificações passarem (Crítico independente persona professor com `0 grave` e `0 médio`, Scanner de jargões com `0` violações + SLAs mantidos, e Testes funcionais Web + Mobile + Regressão 100% aprovados). Entregue commits atômicos em PT-BR na branch `main` (working tree limpo), `AGENTS.md` (< `24.000` bytes) e `HANDOFF.md` atualizados, `trabalho/relatorio-verificacao-escolar.md` e o pacote final aprovado do crítico.
+
+AMBIENTE — EXPERIÊNCIA ESCOLAR
+
+SO Windows 11 (`NT 10.0.26300.0`), Node `v24.19.0`, `pnpm@9.15.4`, Python `.venv` `3.14.7`, Chrome headless CDP (Desktop `1280×800` para Web e Mobile `390×844` para Expo Web), Git `2.55.0`. Guarde scripts, evidências e pacotes do crítico em `trabalho/`.
