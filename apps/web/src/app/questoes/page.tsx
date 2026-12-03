@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Plus, Search, Trash2, Edit3, X } from "lucide-react";
 import type { QuestionLevel, QuestionOption, QuestionType, RichTextDoc } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
@@ -56,6 +56,19 @@ export default function QuestoesPage() {
   const [drawingBoxLines, setDrawingBoxLines] = useState(0);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  const knownSubjects = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const q of questions) {
+      for (const s of q.subjects) {
+        const clean = s.trim();
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (!map.has(key)) map.set(key, clean);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [questions]);
 
   async function loadQuestions() {
     setLoading(true);
@@ -364,10 +377,39 @@ export default function QuestoesPage() {
                   </label>
                   <input
                     type="text"
+                    list="mpmv-subjects-list"
                     value={qSubject}
                     onChange={(e) => setQSubject(e.target.value)}
+                    placeholder="Ex: Matemática, Álgebra"
                     className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
                   />
+                  <datalist id="mpmv-subjects-list">
+                    {knownSubjects.map((sub) => (
+                      <option key={sub} value={sub} />
+                    ))}
+                  </datalist>
+                  {knownSubjects.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {knownSubjects.slice(0, 6).map((sub) => (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => {
+                            const current = qSubject
+                              .split(",")
+                              .map((x) => x.trim())
+                              .filter(Boolean);
+                            if (!current.some((x) => x.toLowerCase() === sub.toLowerCase())) {
+                              setQSubject([...current, sub].join(", "));
+                            }
+                          }}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                        >
+                          + {sub}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Curso(s)</label>

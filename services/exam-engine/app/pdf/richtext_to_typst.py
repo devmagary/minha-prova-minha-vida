@@ -103,6 +103,24 @@ def latex_to_typst_math(latex: str) -> str:
         inner, end_pos = _extract_braced(s, idx + len("\\text"))
         s = s[:idx] + f'"{inner}"' + s[end_pos:]
 
+    # \begin{pmatrix}...\end{pmatrix} e \begin{bmatrix}...\end{bmatrix} -> mat(delim: ..., ...)
+    for env_name, delim in (("pmatrix", "("), ("bmatrix", "[")):
+        open_tag = f"\\begin{{{env_name}}}"
+        close_tag = f"\\end{{{env_name}}}"
+        while open_tag in s and close_tag in s:
+            start_idx = s.find(open_tag)
+            end_idx = s.find(close_tag, start_idx + len(open_tag))
+            if end_idx < 0:
+                break
+            body = s[start_idx + len(open_tag) : end_idx].strip()
+            rows = [r.strip() for r in body.split("\\\\") if r.strip()]
+            typst_rows = []
+            for r in rows:
+                cols = [latex_to_typst_math(c.strip()) for c in r.split("&")]
+                typst_rows.append(", ".join(cols))
+            rep = f'mat(delim: "{delim}", {"; ".join(typst_rows)})'
+            s = s[:start_idx] + rep + s[end_idx + len(close_tag) :]
+
     # Subscritos/sobrescritos com chaves ^{...} e _{...}
     s = re.sub(r"\^\{([^{}]+)\}", r"^(\1)", s)
     s = re.sub(r"_\{([^{}]+)\}", r"_(\1)", s)

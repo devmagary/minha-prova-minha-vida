@@ -6,6 +6,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "dev:local": "node scripts/dev-local.mjs",
     "dev:web": "turbo run dev --filter=@mpmv/web",
     "dev:mobile": "turbo run dev --filter=@mpmv/mobile",
     "build": "turbo run build",

@@ -28,6 +28,7 @@ services/exam-engine/tmp/
 
 # Storage local de desenvolvimento e logs
 apps/web/.local-storage/
+trabalho/
 *.log
 npm-debug.log*
 pnpm-debug.log*

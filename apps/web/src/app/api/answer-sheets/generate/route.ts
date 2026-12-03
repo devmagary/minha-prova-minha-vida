@@ -5,6 +5,7 @@ import {
   createLayoutFromPreset,
   encodeSignedQrPayload,
   type AnswerKeyQuestion,
+  type LayoutPresetId,
   type TFScoringMode,
 } from "@mpmv/core";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       title: string;
       instructions?: string;
+      preset?: LayoutPresetId;
       cardsPerPage?: 1 | 2 | 4;
       paperSize?: "a4" | "letter" | "legal" | "a5";
       tfScoringMode?: TFScoringMode;
@@ -103,7 +105,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const layout = createLayoutFromPreset("economic", {
+    const layout = createLayoutFromPreset(body.preset ?? "economic", {
       paperSize: body.paperSize ?? "a4",
       answerSheetsPerPage: cardsPerPage,
       duplex: false,
@@ -122,6 +124,7 @@ export async function POST(req: NextRequest) {
         className: body.header?.className || "",
         dateLabel: body.header?.dateLabel || "",
         instructions: body.instructions || "",
+        customHeaderBase64: body.header?.customHeaderBase64 || null,
       },
       layout,
       questionsSpec: body.questions.map((q, idx) => ({

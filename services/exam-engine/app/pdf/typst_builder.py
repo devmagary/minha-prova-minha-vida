@@ -378,6 +378,7 @@ def compile_answer_sheets_only_pdf(req: AnswerSheetOnlyRequest) -> tuple[bytes, 
     with tempfile.TemporaryDirectory(prefix="mpmv_sheet_") as workdir:
         doc_parts: list[str] = [_page_preamble(layout)]
         cards_typst: list[str] = []
+        custom_hdr_file = _save_base64_asset(req.header.customHeaderBase64, workdir, "sheet_custom_hdr")
 
         for idx, var in enumerate(req.variations):
             qr_text = var.qrText or var.variationCode
@@ -400,8 +401,15 @@ def compile_answer_sheets_only_pdf(req: AnswerSheetOnlyRequest) -> tuple[bytes, 
                 else f'*{t["student"]}:* #box(width: 1fr, line(length: 100%, stroke: 0.4pt))  *{t["enrollment"]}:* #box(width: 2.2cm, line(length: 100%, stroke: 0.4pt))'
             )
 
+            hdr_img_typst = (
+                f'#align(center)[#image("{custom_hdr_file}", width: 100%, height: 1.3cm, fit: "contain")]\n  #v(0.15em)'
+                if custom_hdr_file
+                else ""
+            )
+
             card = f"""
 #block(width: 100%, stroke: (paint: luma(150), thickness: 0.6pt, dash: "dashed"), inset: 6pt, radius: 3pt)[
+  {hdr_img_typst}
   #text(size: 0.9em)[*{escape_typst_text(req.examTitle)}* #h(1fr) {t["cut_here"]}: {escape_typst_text(var.variationCode)}]
   #v(0.2em)
   #text(size: 0.8em)[{student_line}]

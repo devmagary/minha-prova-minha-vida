@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Plus, Upload, UserPlus, Users } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ClipboardPaste, Plus, Upload, UserPlus, Users } from "lucide-react";
 import { TeacherShell } from "@/components/TeacherShell";
 import type { ClassDTO, StudentDTO } from "@/lib/types";
 
@@ -15,6 +15,45 @@ export default function TurmasPage() {
   const [fullName, setFullName] = useState("");
   const [pin, setPin] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasting, setPasting] = useState(false);
+
+  const parsedPasteRows = useMemo(() => {
+    const existingCodes = new Set(students.map((s) => s.enrollmentCode.toLowerCase()));
+    const seenBatch = new Set<string>();
+    const out: Array<{
+      enrollmentCode: string;
+      fullName: string;
+      lookupPin?: string;
+      status: "novo" | "atualiza" | "duplicado_lote";
+    }> = [];
+
+    for (const rawLine of pasteText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+      const parts = line.split(sep).map((p) => p.trim());
+      const enrollmentCode = parts[0] || "";
+      const fullName = parts[1] || "";
+      const lookupPin = parts[2] || undefined;
+      if (!enrollmentCode || !fullName) continue;
+      // Ignora linha de cabecalho comum
+      if (
+        enrollmentCode.toLowerCase().includes("matricula") ||
+        enrollmentCode.toLowerCase() === "matrícula"
+      ) {
+        continue;
+      }
+      const key = enrollmentCode.toLowerCase();
+      let status: "novo" | "atualiza" | "duplicado_lote" = "novo";
+      if (seenBatch.has(key)) status = "duplicado_lote";
+      else if (existingCodes.has(key)) status = "atualiza";
+      seenBatch.add(key);
+      out.push({ enrollmentCode, fullName, lookupPin, status });
+    }
+    return out;
+  }, [pasteText, students]);
 
   async function loadClasses() {
     const res = await fetch("/api/classes");
@@ -85,6 +124,38 @@ export default function TurmasPage() {
       setPin("");
       setFeedback("Aluno adicionado com sucesso.");
       await Promise.all([loadStudents(selectedClassId), loadClasses()]);
+    }
+  }
+
+  async function handlePasteImport() {
+    if (!selectedClassId) return;
+    const valid = parsedPasteRows.filter((r) => r.status !== "duplicado_lote");
+    if (valid.length === 0) return;
+    setPasting(true);
+    setFeedback("");
+    try {
+      const res = await fetch(`/api/classes/${selectedClassId}/students`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          students: valid.map((r) => ({
+            enrollmentCode: r.enrollmentCode,
+            fullName: r.fullName,
+            lookupPin: r.lookupPin,
+          })),
+        }),
+      });
+      const data = (await res.json()) as { importedCount?: number; error?: string };
+      if (res.ok) {
+        setFeedback(`${data.importedCount ?? valid.length} aluno(s) inserido(s)/atualizado(s) em massa.`);
+        setPasteText("");
+        setPasteOpen(false);
+        await Promise.all([loadStudents(selectedClassId), loadClasses()]);
+      } else {
+        setFeedback(data.error || "Erro ao importar lista colada.");
+      }
+    } finally {
+      setPasting(false);
     }
   }
 
@@ -174,18 +245,85 @@ export default function TurmasPage() {
             <>
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-bold text-slate-800">Adicionar Aluno ou Importar Planilha</h3>
-                  <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    Importar CSV / XLSX
-                    <input
-                      type="file"
-                      accept=".csv,.xlsx,.xls"
-                      onChange={handleBulkImport}
-                      className="hidden"
-                    />
-                  </label>
+                  <h3 className="text-sm font-bold text-slate-800">Adicionar Aluno ou Importar em Massa</h3>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPasteOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5" />
+                      Colar Lista em Massa
+                    </button>
+                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      Importar CSV / XLSX
+                      <input
+                        type="file"
+                        accept=".csv,.xlsx,.xls"
+                        onChange={handleBulkImport}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
+
+                {pasteOpen ? (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="text-xs text-slate-600">
+                      Cole linhas do Excel, Google Sheets ou texto no formato{" "}
+                      <span className="font-mono font-semibold">matricula;nome;pin</span> ou separado por Tab/vírgula:
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      placeholder={"2026010;Carlos Eduardo;4321\n2026011;Mariana Souza"}
+                      className="w-full border border-slate-300 rounded-lg p-2.5 text-xs font-mono bg-white"
+                    />
+                    {parsedPasteRows.length > 0 ? (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-semibold text-slate-700">
+                          Prévia: {parsedPasteRows.length} linha(s) detectada(s)
+                        </div>
+                        <div className="max-h-32 overflow-y-auto border border-slate-200 rounded bg-white divide-y divide-slate-100 text-xs">
+                          {parsedPasteRows.map((row, idx) => (
+                            <div key={`${row.enrollmentCode}-${idx}`} className="px-2.5 py-1 flex justify-between">
+                              <span>
+                                <span className="font-mono font-bold mr-2">{row.enrollmentCode}</span>
+                                {row.fullName}
+                                {row.lookupPin ? ` (PIN: ${row.lookupPin})` : ""}
+                              </span>
+                              <span
+                                className={
+                                  row.status === "duplicado_lote"
+                                    ? "text-red-600 font-semibold"
+                                    : row.status === "atualiza"
+                                      ? "text-amber-700 font-semibold"
+                                      : "text-emerald-700 font-semibold"
+                                }
+                              >
+                                {row.status === "duplicado_lote"
+                                  ? "Duplicado no lote (ignorado)"
+                                  : row.status === "atualiza"
+                                    ? "Atualiza existente"
+                                    : "Novo"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={pasting}
+                          onClick={() => void handlePasteImport()}
+                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          {pasting ? "Importando..." : "Confirmar Importação em Massa"}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <form onSubmit={handleAddStudent} className="grid sm:grid-cols-4 gap-2">
                   <input

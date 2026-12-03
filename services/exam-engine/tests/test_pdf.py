@@ -160,3 +160,37 @@ def test_api_preview_png_and_answer_sheets_only():
     assert resp_as.status_code == 200
     assert resp_as.headers["content-type"] == "application/pdf"
     assert int(resp_as.headers["x-page-count"]) == 1
+
+
+def test_matrix_latex_and_answer_sheets_ultra_compact_with_custom_header():
+    from app.pdf.richtext_to_typst import latex_to_typst_math
+    from app.pdf.typst_builder import compile_answer_sheets_only_pdf
+
+    typst_mat = latex_to_typst_math(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}")
+    assert 'mat(delim: "("' in typst_mat
+
+    # PNG 1x1 minimo em base64 para validar customHeaderBase64 no So Gabarito
+    tiny_png_b64 = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    as_req = AnswerSheetOnlyRequest(
+        examTitle="Só Gabarito Ultra-Compacto",
+        header=HeaderConfig(customHeaderBase64=tiny_png_b64),
+        layout=LayoutConfig(
+            preset="ultra_compact",
+            marginsCm=MarginsCm(top=0.5, right=0.5, bottom=0.5, left=0.5),
+            answerSheetsPerPage=4,
+        ),
+        questionsSpec=[
+            AnswerSheetQuestionSpec(order=1, type="mc", points=2.0, nItems=5),
+            AnswerSheetQuestionSpec(order=2, type="tf", points=2.0, nItems=3),
+        ],
+        variations=[
+            VariationInputModel(variationIndex=i, variationCode=f"SGUC.{i}", qrText=f"MPMV1:sg.{i}")
+            for i in range(4)
+        ],
+    )
+    pdf_bytes, pages = compile_answer_sheets_only_pdf(as_req)
+    assert pages == 1
+    assert pdf_bytes[:4] == b"%PDF"

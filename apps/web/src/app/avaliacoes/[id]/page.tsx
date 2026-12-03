@@ -1,19 +1,19 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
   Download,
   Eye,
+  ImagePlus,
   Lock,
   Plus,
-  Printer,
   Save,
-  Sliders,
   Trash2,
   Unlock,
-  X,
 } from "lucide-react";
 import {
   ANSWER_SHEET_POSITIONS,
@@ -33,6 +33,7 @@ import {
 } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import { MathPreview } from "@/components/MathPreview";
+import { compressImageUnderLimit } from "@/lib/imageCompression";
 import type { ClassDTO, ExamDTO, ExamQuestionItemDTO, QuestionDTO } from "@/lib/types";
 
 const FONT_LABELS: Record<FontFamilyId, string> = {
@@ -50,6 +51,13 @@ const PAPER_LABELS: Record<PaperSizeId, string> = {
   a5: "A5 (14,8 × 21 cm)",
 };
 
+const STEPS = [
+  { id: 1, label: "1. Questões" },
+  { id: 2, label: "2. Notas & Cadeado" },
+  { id: 3, label: "3. Cabeçalho & Layout" },
+  { id: 4, label: "4. Preview & PDF" },
+] as const;
+
 export default function ExamBuilderPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -57,18 +65,24 @@ export default function ExamBuilderPage() {
   const [bank, setBank] = useState<QuestionDTO[]>([]);
   const [classes, setClasses] = useState<Array<ClassDTO & { studentCount: number }>>([]);
   const [bankFilter, setBankFilter] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [statusMsg, setStatusMsg] = useState("");
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
 
-  // Modal Impressao & Preview
-  const [printOpen, setPrintOpen] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [statusMsg, setStatusMsg] = useState("");
+  const [headerSizeKb, setHeaderSizeKb] = useState<number | null>(null);
+
   const [classId, setClassId] = useState("");
   const [variationCount, setVariationCount] = useState(4);
   const [randomizationMode, setRandomizationMode] =
     useState<RandomizationMode>("questions_and_items");
   const [previewPng, setPreviewPng] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [genStatus, setGenStatus] = useState("");
   const [genError, setGenError] = useState("");
+
+  const loadedRef = useRef(false);
+  const examRef = useRef<ExamDTO | null>(null);
+  examRef.current = exam;
 
   useEffect(() => {
     void Promise.all([
@@ -76,11 +90,33 @@ export default function ExamBuilderPage() {
       fetch("/api/questions").then((r) => (r.ok ? r.json() : { questions: [] })),
       fetch("/api/classes").then((r) => (r.ok ? r.json() : { classes: [] })),
     ]).then(([examData, bankData, classData]) => {
-      if (examData?.exam) setExam(examData.exam as ExamDTO);
+      if (examData?.exam) {
+        setExam(examData.exam as ExamDTO);
+        loadedRef.current = true;
+      }
       setBank((bankData?.questions || []) as QuestionDTO[]);
       setClasses((classData?.classes || []) as Array<ClassDTO & { studentCount: number }>);
     });
   }, [params.id]);
+
+  // Autosave com debounce de 1.1s sempre que a avaliacao muda
+  useEffect(() => {
+    if (!loadedRef.current || !exam) return;
+    setSaveState("saving");
+    const timer = setTimeout(() => {
+      void persistExam(exam, true);
+    }, 1100);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    exam?.title,
+    exam?.gradingMode,
+    exam?.targetTotalScore,
+    exam?.tfScoringMode,
+    exam?.headerConfig,
+    exam?.layoutConfig,
+    exam?.items,
+  ]);
 
   const scoreDist = useMemo(() => {
     if (!exam) return null;
@@ -118,8 +154,7 @@ export default function ExamBuilderPage() {
   }
 
   function addQuestionToExam(q: QuestionDTO) {
-    if (!exam) return;
-    if (exam.items.some((it) => it.questionId === q.id)) return;
+    if (!exam || exam.items.some((it) => it.questionId === q.id)) return;
     const raw: ExamQuestionItemDTO[] = [
       ...exam.items,
       {
@@ -187,42 +222,61 @@ export default function ExamBuilderPage() {
     setExam({ ...exam, layoutConfig: { ...exam.layoutConfig, ...patch } });
   }
 
-  async function saveExam(silent = false): Promise<boolean> {
-    if (!exam) return false;
-    setSaving(true);
+  async function handleHeaderImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !exam) return;
+    setGenError("");
     try {
-      const res = await fetch(`/api/exams/${exam.id}`, {
+      const compressed = await compressImageUnderLimit(file);
+      setHeaderSizeKb(compressed.sizeKb);
+      setExam({
+        ...exam,
+        headerConfig: { ...exam.headerConfig, customHeaderBase64: compressed.dataUri },
+      });
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Erro ao comprimir imagem de cabeçalho.");
+    }
+  }
+
+  async function persistExam(target: ExamDTO, silent = false): Promise<boolean> {
+    setSaveState("saving");
+    try {
+      const res = await fetch(`/api/exams/${target.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: exam.title,
-          gradingMode: exam.gradingMode,
-          targetTotalScore: exam.targetTotalScore,
-          tfScoringMode: exam.tfScoringMode,
-          headerConfig: exam.headerConfig,
-          layoutConfig: exam.layoutConfig,
-          items: exam.items,
+          title: target.title,
+          gradingMode: target.gradingMode,
+          targetTotalScore: target.targetTotalScore,
+          tfScoringMode: target.tfScoringMode,
+          headerConfig: target.headerConfig,
+          layoutConfig: target.layoutConfig,
+          items: target.items,
         }),
       });
       if (res.ok) {
-        const data = (await res.json()) as { exam: ExamDTO };
-        setExam(data.exam);
+        setSaveState("saved");
         if (!silent) setStatusMsg("Avaliação salva.");
         return true;
       }
+      setSaveState("error");
       return false;
-    } finally {
-      setSaving(false);
+    } catch {
+      setSaveState("error");
+      return false;
     }
   }
 
   async function handleGenerate(action: "preview" | "compile") {
-    if (!exam) return;
+    const current = examRef.current;
+    if (!current) return;
     setGenerating(true);
     setGenError("");
+    setGenStatus("Acordando motor PDF...");
     try {
-      await saveExam(true);
-      const res = await fetch(`/api/exams/${exam.id}/generate`, {
+      await persistExam(current, true);
+      const res = await fetch(`/api/exams/${current.id}/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -241,11 +295,13 @@ export default function ExamBuilderPage() {
         error?: string;
       };
       if (!res.ok) {
+        setGenStatus("");
         setGenError(data.error || "Erro ao comunicar com o Exam Engine.");
         return;
       }
       if (action === "preview" && data.base64Png) {
         setPreviewPng(data.base64Png);
+        setGenStatus(`Preview atualizado (${data.pageCount ?? 1} página(s), ${data.compileMs ?? 0}ms).`);
       } else if (action === "compile" && data.pdfBase64) {
         const bytes = Uint8Array.from(atob(data.pdfBase64), (c) => c.charCodeAt(0));
         const blob = new Blob([bytes], { type: "application/pdf" });
@@ -255,12 +311,10 @@ export default function ExamBuilderPage() {
         a.download = `${data.job?.publicJobCode || "prova"}.pdf`;
         a.click();
         URL.revokeObjectURL(url);
+        setGenStatus("");
         setStatusMsg(
           `PDF gerado (${data.pageCount} pág., ${data.compileMs}ms) — Lote ${data.job?.publicJobCode}.`,
         );
-        if (data.job?.id) {
-          setPrintOpen(false);
-        }
       }
     } finally {
       setGenerating(false);
@@ -285,9 +339,18 @@ export default function ExamBuilderPage() {
   return (
     <TeacherShell
       title={exam.title}
-      subtitle="Monte questões, configure Nota Alvo com cadeado e personalize fontes, margens (0,5 cm) e papel."
+      subtitle="Fluxo guiado em 4 etapas: escolha questões, ajuste notas com cadeado, personalize cabeçalho/layout e baixe o PDF."
       actions={
         <>
+          <span className="text-xs font-medium text-slate-500 px-2">
+            {saveState === "saving"
+              ? "Salvando..."
+              : saveState === "saved"
+                ? "Salvo"
+                : saveState === "error"
+                  ? "Erro ao salvar"
+                  : ""}
+          </span>
           <button
             type="button"
             onClick={() => router.push("/avaliacoes")}
@@ -298,27 +361,42 @@ export default function ExamBuilderPage() {
           </button>
           <button
             type="button"
-            onClick={() => void saveExam()}
-            disabled={saving}
+            onClick={() => void persistExam(exam)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
           >
             <Save className="w-4 h-4" />
-            {saving ? "Salvando..." : "Salvar"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPrintOpen(true);
-              void handleGenerate("preview");
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
-          >
-            <Printer className="w-4 h-4" />
-            Configurar PDF & Gerar
+            Salvar
           </button>
         </>
       }
     >
+      {/* Barra Stepper Guiada */}
+      <div className="bg-white rounded-xl border border-slate-200 p-2.5 mb-5 grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {STEPS.map((st) => {
+          const active = activeStep === st.id;
+          return (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => {
+                setActiveStep(st.id);
+                if (st.id === 4 && exam.items.length > 0 && !previewPng) {
+                  void handleGenerate("preview");
+                }
+              }}
+              className={`px-3 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
+                active
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {st.id < activeStep ? <CheckCircle2 className="w-4 h-4 text-emerald-500" /> : null}
+              {st.label}
+            </button>
+          );
+        })}
+      </div>
+
       {statusMsg ? (
         <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex justify-between">
           <span>{statusMsg}</span>
@@ -328,197 +406,299 @@ export default function ExamBuilderPage() {
         </div>
       ) : null}
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5 grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-        <div className="lg:col-span-2">
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Título da Prova</label>
-          <input
-            type="text"
-            value={exam.title}
-            onChange={(e) => setExam({ ...exam, title: e.target.value })}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Modo de Nota</label>
-          <select
-            value={exam.gradingMode}
-            onChange={(e) => {
-              const mode = e.target.value as ExamGradingMode;
-              setExam({
-                ...exam,
-                gradingMode: mode,
-                items: applyScoreDistribution(exam.items, exam.targetTotalScore, mode),
-              });
-            }}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-          >
-            <option value="target_auto">Nota Alvo (Redistribuição Auto)</option>
-            <option value="free_sum">Soma Livre por Questão</option>
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Nota Alvo</label>
-          <input
-            type="number"
-            step="0.5"
-            min={0}
-            value={exam.targetTotalScore}
-            onChange={(e) => {
-              const nextTarget = Math.max(0, Number(e.target.value));
-              setExam({
-                ...exam,
-                targetTotalScore: nextTarget,
-                items: applyScoreDistribution(exam.items, nextTarget, exam.gradingMode),
-              });
-            }}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-slate-600 mb-1">Pontuação V/F</label>
-          <select
-            value={exam.tfScoringMode}
-            onChange={(e) => setExam({ ...exam, tfScoringMode: e.target.value as TFScoringMode })}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-          >
-            <option value="proportional">Proporcional por item</option>
-            <option value="all_or_nothing">Tudo-ou-Nada</option>
-          </select>
-        </div>
-      </div>
-
-      {scoreDist?.status === "overflow" ? (
-        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
-          Atenção: as questões travadas somam {scoreDist.currentTotal.toFixed(2)} pts e excedem a
-          Nota Alvo ({scoreDist.targetTotal.toFixed(2)} pts) em {scoreDist.overflowBy.toFixed(2)} pts.
-        </div>
-      ) : null}
-
-      <div className="grid lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-4 space-y-3 h-fit">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-800">Banco de Questões</h3>
-            <span className="text-xs text-slate-500">{filteredBank.length} itens</span>
-          </div>
-          <input
-            type="text"
-            value={bankFilter}
-            onChange={(e) => setBankFilter(e.target.value)}
-            placeholder="Filtrar banco..."
-            className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
-          />
-          <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
-            {filteredBank.map((q) => {
-              const added = selectedIds.has(q.id);
-              return (
-                <div
-                  key={q.id}
-                  className="p-3 rounded-lg border border-slate-200 flex items-start justify-between gap-2 bg-slate-50/60"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-200">
-                        {q.shortCode}
-                      </span>
-                      <span className="text-[11px] uppercase font-semibold text-indigo-700">
-                        {q.type}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-700 line-clamp-2">
-                      <MathPreview text={q.stemText} />
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={added}
-                    onClick={() => addQuestionToExam(q)}
-                    className="shrink-0 p-1.5 rounded-lg bg-indigo-600 text-white disabled:bg-slate-200 disabled:text-slate-400"
-                    title={added ? "Já adicionada" : "Adicionar na prova"}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-slate-800">
-                Questões Selecionadas ({exam.items.length})
-              </h3>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
-                Soma atual: {(scoreDist?.currentTotal ?? 0).toFixed(2)} pts
-              </span>
+      {/* Etapa 1: Questoes */}
+      {activeStep === 1 ? (
+        <div className="grid lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-6 bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-800">Banco de Questões</h3>
+              <span className="text-xs text-slate-500">{filteredBank.length} itens</span>
             </div>
-
-            {exam.items.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
-                Adicione questões do painel à esquerda para montar a avaliação.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {exam.items.map((it, idx) => (
+            <input
+              type="text"
+              value={bankFilter}
+              onChange={(e) => setBankFilter(e.target.value)}
+              placeholder="Buscar por código, enunciado ou disciplina..."
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+              {filteredBank.map((q) => {
+                const added = selectedIds.has(q.id);
+                return (
                   <div
-                    key={it.questionId}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    key={q.id}
+                    className="p-3 rounded-lg border border-slate-200 flex items-start justify-between gap-2 bg-slate-50/60"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-bold text-slate-800">Q.{idx + 1}</span>
-                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100">
-                          {it.question?.shortCode || it.questionId.slice(0, 6)}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-200">
+                          {q.shortCode}
+                        </span>
+                        <span className="text-[11px] uppercase font-semibold text-indigo-700">
+                          {q.type}
                         </span>
                       </div>
                       <div className="text-xs text-slate-700 line-clamp-2">
-                        <MathPreview text={it.question?.stemText || ""} />
+                        <MathPreview text={q.stemText} />
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      disabled={added}
+                      onClick={() => addQuestionToExam(q)}
+                      className="shrink-0 p-1.5 rounded-lg bg-indigo-600 text-white disabled:bg-slate-200 disabled:text-slate-400"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <input
-                        type="number"
-                        step="0.25"
-                        min={0}
-                        value={it.points}
-                        onChange={(e) => updateItemScore(it.questionId, Number(e.target.value))}
-                        className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono text-right"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => toggleItemLock(it.questionId)}
-                        className={`p-1.5 rounded-lg border ${
-                          it.pointsLocked
-                            ? "bg-amber-50 border-amber-300 text-amber-700"
-                            : "bg-slate-50 border-slate-200 text-slate-500"
-                        }`}
-                        title={
-                          it.pointsLocked
-                            ? "Nota travada (clique para destravar)"
-                            : "Nota automática (clique para travar com cadeado)"
-                        }
-                      >
-                        {it.pointsLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                      </button>
+          <div className="lg:col-span-6 bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Questões na Prova ({exam.items.length})
+                </h3>
+              </div>
+              {exam.items.length === 0 ? (
+                <p className="text-xs text-slate-500 py-10 text-center">
+                  Adicione questões do painel à esquerda para montar a avaliação.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                  {exam.items.map((it, idx) => (
+                    <div
+                      key={it.questionId}
+                      className="p-3 rounded-lg border border-slate-200 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-800 mr-2">Q.{idx + 1}</span>
+                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 mr-2">
+                          {it.question?.shortCode || it.questionId.slice(0, 6)}
+                        </span>
+                        <div className="text-xs text-slate-700 line-clamp-1 mt-1">
+                          <MathPreview text={it.question?.stemText || ""} />
+                        </div>
+                      </div>
                       <button
                         type="button"
                         onClick={() => removeQuestionFromExam(it.questionId)}
-                        className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                        className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 shrink-0"
                         title="Remover da prova"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActiveStep(2)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              >
+                Avançar para Notas & Cadeado
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Etapa 2: Notas & Cadeado */}
+      {activeStep === 2 ? (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Título da Prova</label>
+              <input
+                type="text"
+                value={exam.title}
+                onChange={(e) => setExam({ ...exam, title: e.target.value })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Modo de Nota</label>
+              <select
+                value={exam.gradingMode}
+                onChange={(e) => {
+                  const mode = e.target.value as ExamGradingMode;
+                  setExam({
+                    ...exam,
+                    gradingMode: mode,
+                    items: applyScoreDistribution(exam.items, exam.targetTotalScore, mode),
+                  });
+                }}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                <option value="target_auto">Nota Alvo (Redistribuição Auto)</option>
+                <option value="free_sum">Soma Livre por Questão</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Nota Alvo</label>
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                value={exam.targetTotalScore}
+                onChange={(e) => {
+                  const nextTarget = Math.max(0, Number(e.target.value));
+                  setExam({
+                    ...exam,
+                    targetTotalScore: nextTarget,
+                    items: applyScoreDistribution(exam.items, nextTarget, exam.gradingMode),
+                  });
+                }}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Pontuação V/F</label>
+              <select
+                value={exam.tfScoringMode}
+                onChange={(e) => setExam({ ...exam, tfScoringMode: e.target.value as TFScoringMode })}
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              >
+                <option value="proportional">Proporcional por item</option>
+                <option value="all_or_nothing">Tudo-ou-Nada</option>
+              </select>
+            </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-            <h3 className="text-sm font-bold text-slate-800">Cabeçalho da Prova</h3>
+          {scoreDist?.status === "overflow" ? (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+              Atenção: as questões travadas somam {scoreDist.currentTotal.toFixed(2)} pts e excedem a
+              Nota Alvo ({scoreDist.targetTotal.toFixed(2)} pts) em {scoreDist.overflowBy.toFixed(2)} pts.
+            </div>
+          ) : null}
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-bold text-slate-800">Distribuição de Pontos</h3>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
+                Soma atual: {(scoreDist?.currentTotal ?? 0).toFixed(2)} pts
+              </span>
+            </div>
+            {exam.items.map((it, idx) => (
+              <div
+                key={it.questionId}
+                className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="text-xs font-bold text-slate-800 mr-2">Q.{idx + 1}</span>
+                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 mr-2">
+                    {it.question?.shortCode || it.questionId.slice(0, 6)}
+                  </span>
+                  <div className="text-xs text-slate-700 line-clamp-1 mt-1">
+                    <MathPreview text={it.question?.stemText || ""} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="0.25"
+                    min={0}
+                    value={it.points}
+                    onChange={(e) => updateItemScore(it.questionId, Number(e.target.value))}
+                    className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono text-right"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleItemLock(it.questionId)}
+                    className={`p-1.5 rounded-lg border ${
+                      it.pointsLocked
+                        ? "bg-amber-50 border-amber-300 text-amber-700"
+                        : "bg-slate-50 border-slate-200 text-slate-500"
+                    }`}
+                  >
+                    {it.pointsLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            ))}
+            <div className="flex justify-between pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setActiveStep(1)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold"
+              >
+                ← Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveStep(3)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              >
+                Avançar para Cabeçalho & Layout
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Etapa 3: Cabecalho & Layout */}
+      {activeStep === 3 ? (
+        <div className="grid lg:grid-cols-2 gap-5">
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <h3 className="text-sm font-bold text-slate-800">Cabeçalho da Prova (Texto ou Imagem)</h3>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700">Cabeçalho em Formato de Imagem</span>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  {exam.headerConfig.customHeaderBase64 ? "Substituir Imagem" : "Enviar Imagem (<= 350 KB)"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    onChange={(e) => void handleHeaderImageUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              {exam.headerConfig.customHeaderBase64 ? (
+                <div className="space-y-2">
+                  <img
+                    src={exam.headerConfig.customHeaderBase64}
+                    alt="Cabeçalho personalizado"
+                    className="w-full max-h-32 object-contain rounded border border-slate-300 bg-white p-1"
+                  />
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      {headerSizeKb ? `Comprimida: ${headerSizeKb} KB` : "Imagem carregada"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderSizeKb(null);
+                        setExam({
+                          ...exam,
+                          headerConfig: { ...exam.headerConfig, customHeaderBase64: null },
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 text-red-600 font-semibold hover:underline"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remover Imagem e Usar Texto
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Opcional: quando enviada, a imagem substitui o cabeçalho textual automático no PDF.
+                </p>
+              )}
+            </div>
+
             <div className="grid sm:grid-cols-2 gap-3">
               <input
                 type="text"
@@ -530,7 +710,7 @@ export default function ExamBuilderPage() {
                     headerConfig: { ...exam.headerConfig, institution: e.target.value },
                   })
                 }
-                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
               <input
                 type="text"
@@ -542,7 +722,7 @@ export default function ExamBuilderPage() {
                     headerConfig: { ...exam.headerConfig, discipline: e.target.value },
                   })
                 }
-                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
               <input
                 type="text"
@@ -554,7 +734,7 @@ export default function ExamBuilderPage() {
                     headerConfig: { ...exam.headerConfig, professor: e.target.value },
                   })
                 }
-                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
               <input
                 type="text"
@@ -566,281 +746,292 @@ export default function ExamBuilderPage() {
                     headerConfig: { ...exam.headerConfig, instructions: e.target.value },
                   })
                 }
-                className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
             </div>
           </div>
-        </div>
-      </div>
 
-      {printOpen ? (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl w-full max-w-6xl max-h-[94vh] overflow-y-auto shadow-2xl p-6">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-5">
-              <div className="flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-lg font-bold">Configuração Tipográfica, 5 Modos & Preview PDF</h3>
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <h3 className="text-sm font-bold text-slate-800">5 Modos de Diagramação & Overrides</h3>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {Object.values(LAYOUT_PRESETS).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p.id)}
+                  className={`text-left p-2.5 rounded-lg border text-xs transition-colors ${
+                    exam.layoutConfig.preset === p.id
+                      ? "border-indigo-600 bg-indigo-50 text-indigo-950"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-bold">{p.label}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{p.description}</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Fonte</label>
+                <select
+                  value={exam.layoutConfig.fontFamily}
+                  onChange={(e) => updateLayout({ fontFamily: e.target.value as FontFamilyId })}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                >
+                  {FONT_FAMILY_IDS.map((f) => (
+                    <option key={f} value={f}>
+                      {FONT_LABELS[f]}
+                    </option>
+                  ))}
+                </select>
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Tamanho da Fonte: {exam.layoutConfig.fontSizePt}pt
+                </label>
+                <input
+                  type="range"
+                  min={8}
+                  max={18}
+                  step={0.5}
+                  value={exam.layoutConfig.fontSizePt}
+                  onChange={(e) => updateLayout({ fontSizePt: Number(e.target.value) })}
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Papel</label>
+                <select
+                  value={exam.layoutConfig.paperSize}
+                  onChange={(e) => updateLayout({ paperSize: e.target.value as PaperSizeId })}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                >
+                  {PAPER_SIZE_IDS.map((ps) => (
+                    <option key={ps} value={ps}>
+                      {PAPER_LABELS[ps]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Colunas</label>
+                  <select
+                    value={exam.layoutConfig.columns}
+                    onChange={(e) => updateLayout({ columns: Number(e.target.value) as 1 | 2 })}
+                    className="w-full border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
+                  >
+                    <option value={1}>1 Coluna</option>
+                    <option value={2}>2 Colunas</option>
+                  </select>
+                </div>
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Idioma</label>
+                  <select
+                    value={exam.layoutConfig.examLanguage}
+                    onChange={(e) =>
+                      updateLayout({ examLanguage: e.target.value as (typeof EXAM_LANGUAGES)[number] })
+                    }
+                    className="w-full border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
+                  >
+                    <option value="pt-BR">PT-BR</option>
+                    <option value="en">EN</option>
+                    <option value="es">ES</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              {(["top", "right", "bottom", "left"] as const).map((side) => (
+                <div key={side}>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1 capitalize">
+                    Margem {side}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0.4}
+                    max={4}
+                    value={exam.layoutConfig.marginsCm[side]}
+                    onChange={(e) =>
+                      updateLayout({
+                        marginsCm: {
+                          ...exam.layoutConfig.marginsCm,
+                          [side]: Math.max(0.4, Math.min(4, Number(e.target.value))),
+                        },
+                      })
+                    }
+                    className="w-full border border-slate-300 rounded px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Posição do Gabarito OMR
+                </label>
+                <select
+                  value={exam.layoutConfig.answerSheetPosition}
+                  onChange={(e) =>
+                    updateLayout({
+                      answerSheetPosition: e.target.value as (typeof ANSWER_SHEET_POSITIONS)[number],
+                    })
+                  }
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+                >
+                  <option value="first_page">Topo da 1ª Página</option>
+                  <option value="last_page">Final da Prova</option>
+                  <option value="separate_sheet">Folha Separada (Destacável)</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pb-2">
+                <input
+                  type="checkbox"
+                  checked={exam.layoutConfig.duplex}
+                  onChange={(e) => updateLayout({ duplex: e.target.checked })}
+                />
+                Frente e Verso Automático (página par)
+              </label>
+            </div>
+
+            <div className="flex justify-between pt-3 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setPrintOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100"
+                onClick={() => setActiveStep(2)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold"
               >
-                <X className="w-5 h-5" />
+                ← Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveStep(4);
+                  void handleGenerate("preview");
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              >
+                Avançar para Preview & PDF
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
+          </div>
+        </div>
+      ) : null}
 
-            <div className="grid lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-6 space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Modo de Impressão (5 presets)
-                  </label>
-                  <div className="grid sm:grid-cols-2 gap-2">
-                    {Object.values(LAYOUT_PRESETS).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => applyPreset(p.id)}
-                        className={`text-left p-2.5 rounded-lg border text-xs transition-colors ${
-                          exam.layoutConfig.preset === p.id
-                            ? "border-indigo-600 bg-indigo-50 text-indigo-950"
-                            : "border-slate-200 hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="font-bold">{p.label}</div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">{p.description}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Fonte
-                    </label>
-                    <select
-                      value={exam.layoutConfig.fontFamily}
-                      onChange={(e) => updateLayout({ fontFamily: e.target.value as FontFamilyId })}
-                      className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
-                    >
-                      {FONT_FAMILY_IDS.map((f) => (
-                        <option key={f} value={f}>
-                          {FONT_LABELS[f]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Tamanho da Fonte: {exam.layoutConfig.fontSizePt}pt
-                    </label>
-                    <input
-                      type="range"
-                      min={8}
-                      max={18}
-                      step={0.5}
-                      value={exam.layoutConfig.fontSizePt}
-                      onChange={(e) => updateLayout({ fontSizePt: Number(e.target.value) })}
-                      className="w-full"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Tamanho do Papel
-                    </label>
-                    <select
-                      value={exam.layoutConfig.paperSize}
-                      onChange={(e) => updateLayout({ paperSize: e.target.value as PaperSizeId })}
-                      className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
-                    >
-                      {PAPER_SIZE_IDS.map((ps) => (
-                        <option key={ps} value={ps}>
-                          {PAPER_LABELS[ps]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Colunas / Idioma dos Rótulos
-                    </label>
-                    <div className="flex gap-2">
-                      <select
-                        value={exam.layoutConfig.columns}
-                        onChange={(e) => updateLayout({ columns: Number(e.target.value) as 1 | 2 })}
-                        className="flex-1 border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
-                      >
-                        <option value={1}>1 Coluna</option>
-                        <option value={2}>2 Colunas</option>
-                      </select>
-                      <select
-                        value={exam.layoutConfig.examLanguage}
-                        onChange={(e) =>
-                          updateLayout({ examLanguage: e.target.value as (typeof EXAM_LANGUAGES)[number] })
-                        }
-                        className="flex-1 border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
-                      >
-                        <option value="pt-BR">PT-BR</option>
-                        <option value="en">EN</option>
-                        <option value="es">ES</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                  {(["top", "right", "bottom", "left"] as const).map((side) => (
-                    <div key={side}>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1 capitalize">
-                        Margem {side} (cm)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min={0.4}
-                        max={4}
-                        value={exam.layoutConfig.marginsCm[side]}
-                        onChange={(e) =>
-                          updateLayout({
-                            marginsCm: {
-                              ...exam.layoutConfig.marginsCm,
-                              [side]: Math.max(0.4, Math.min(4, Number(e.target.value))),
-                            },
-                          })
-                        }
-                        className="w-full border border-slate-300 rounded px-2 py-1 text-xs font-mono"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Posição do Gabarito OMR
-                    </label>
-                    <select
-                      value={exam.layoutConfig.answerSheetPosition}
-                      onChange={(e) =>
-                        updateLayout({
-                          answerSheetPosition: e.target.value as (typeof ANSWER_SHEET_POSITIONS)[number],
-                        })
-                      }
-                      className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
-                    >
-                      <option value="first_page">Topo da 1ª Página</option>
-                      <option value="last_page">Final da Prova</option>
-                      <option value="separate_sheet">Folha Separada (Destacável)</option>
-                    </select>
-                  </div>
-                  <div className="flex items-end pb-1.5">
-                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={exam.layoutConfig.duplex}
-                        onChange={(e) => updateLayout({ duplex: e.target.checked })}
-                      />
-                      Frente e Verso Automático (página par entre variações)
-                    </label>
-                  </div>
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-3 border-t border-slate-200 pt-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Turma (Nominal) / Avulsa
-                    </label>
-                    <select
-                      value={classId}
-                      onChange={(e) => setClassId(e.target.value)}
-                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
-                    >
-                      <option value="">Cópias Avulsas</option>
-                      {classes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.studentCount})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {!classId ? (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Qtd. Variações
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={200}
-                        value={variationCount}
-                        onChange={(e) => setVariationCount(Math.max(1, Number(e.target.value)))}
-                        className="w-full border border-slate-300 rounded-lg px-2 py-2 text-xs"
-                      />
-                    </div>
-                  ) : null}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Embaralhamento
-                    </label>
-                    <select
-                      value={randomizationMode}
-                      onChange={(e) => setRandomizationMode(e.target.value as RandomizationMode)}
-                      className="w-full border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white"
-                    >
-                      <option value="questions_and_items">Questões + Alternativas MC</option>
-                      <option value="full">Total (Questões + MC + Itens V/F)</option>
-                      <option value="items_only">Somente Alternativas</option>
-                      <option value="none">Sem Embaralhar</option>
-                    </select>
-                  </div>
-                </div>
-
-                {genError ? (
-                  <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
-                    {genError}
-                  </div>
-                ) : null}
-
-                <div className="flex flex-wrap gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    disabled={generating}
-                    onClick={() => void handleGenerate("preview")}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    <Eye className="w-4 h-4" />
-                    Atualizar Preview
-                  </button>
-                  <button
-                    type="button"
-                    disabled={generating}
-                    onClick={() => void handleGenerate("compile")}
-                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
-                  >
-                    <Download className="w-4 h-4" />
-                    {generating ? "Compilando Typst..." : "Compilar e Baixar PDF"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="lg:col-span-6 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[460px]">
-                {previewPng ? (
-                  <img
-                    src={previewPng}
-                    alt="Preview da 1ª página"
-                    className="max-h-[600px] w-auto rounded shadow-md border border-slate-300 bg-white"
-                  />
-                ) : (
-                  <p className="text-xs text-slate-500 text-center max-w-xs">
-                    {generating
-                      ? "Renderizando preview via Exam Engine Typst..."
-                      : "Clique em Atualizar Preview para visualizar a 1ª página com as margens e fonte escolhidas."}
-                  </p>
-                )}
-              </div>
+      {/* Etapa 4: Preview & PDF */}
+      {activeStep === 4 ? (
+        <div className="grid lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 space-y-4 h-fit">
+            <h3 className="text-sm font-bold text-slate-800">Lote de Impressão & Embaralhamento</h3>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Turma Nominal ou Cópias Avulsas
+              </label>
+              <select
+                value={classId}
+                onChange={(e) => setClassId(e.target.value)}
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+              >
+                <option value="">Cópias Avulsas</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.studentCount} alunos)
+                  </option>
+                ))}
+              </select>
             </div>
+
+            {!classId ? (
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Qtd. Variações
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={variationCount}
+                  onChange={(e) => setVariationCount(Math.max(1, Number(e.target.value)))}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+            ) : null}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Modo de Embaralhamento
+              </label>
+              <select
+                value={randomizationMode}
+                onChange={(e) => setRandomizationMode(e.target.value as RandomizationMode)}
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+              >
+                <option value="questions_and_items">Questões + Alternativas MC</option>
+                <option value="full">Total (Questões + MC + Itens V/F)</option>
+                <option value="items_only">Somente Alternativas</option>
+                <option value="none">Sem Embaralhar</option>
+              </select>
+            </div>
+
+            {genStatus ? (
+              <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs">
+                {genStatus}
+              </div>
+            ) : null}
+
+            {genError ? (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                {genError}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setActiveStep(3)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold"
+              >
+                ← Layout
+              </button>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerate("preview")}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50"
+              >
+                <Eye className="w-4 h-4" />
+                Atualizar Preview
+              </button>
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerate("compile")}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <Download className="w-4 h-4" />
+                {generating ? "Gerando PDF..." : "Compilar e Baixar PDF"}
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[500px]">
+            {previewPng ? (
+              <img
+                src={previewPng}
+                alt="Preview da prova"
+                className="max-h-[640px] w-auto rounded shadow-md border border-slate-300 bg-white"
+              />
+            ) : (
+              <p className="text-xs text-slate-500 text-center max-w-xs">
+                {generating
+                  ? "Acordando motor PDF e renderizando preview..."
+                  : "Clique em Atualizar Preview para visualizar o layout escolhido."}
+              </p>
+            )}
           </div>
         </div>
       ) : null}
