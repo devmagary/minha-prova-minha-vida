@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,7 +33,9 @@ function extractTokenFromCallback(url: string): { accessToken: string | null; em
 export default function LoginScreen() {
   const router = useRouter();
   const [tab, setTab] = useState<AuthTab>("login");
-  const [apiBaseUrl, setApiBaseUrl] = useState("http://192.168.0.10:3000");
+  const [apiBaseUrl, setApiBaseUrl] = useState(
+    Platform.OS === "web" ? "http://localhost:3000" : "http://192.168.0.10:3000",
+  );
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

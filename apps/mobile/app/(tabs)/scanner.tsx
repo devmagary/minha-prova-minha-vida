@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,26 +11,31 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import {
   CameraView,
   useCameraPermissions,
   type BarcodeScanningResult,
   type CameraViewProps,
 } from "expo-camera";
-
-const TypedCameraView = CameraView as unknown as React.ComponentType<
-  CameraViewProps & { ref?: React.Ref<CameraView> }
->;
 import NetInfo from "@react-native-community/netinfo";
 import { decodeAndVerifyQrPayload, type QrExamPayload } from "@mpmv/core";
 import {
   fetchJobStudents,
+  fetchJobs,
   patchSubmissionManual,
   uploadOmrPhoto,
+  type MobileJobItem,
   type MobileStudentItem,
 } from "@/lib/api";
+import { compressOmrPhoto } from "@/lib/imageCompression";
 import { enqueueOfflineScan } from "@/lib/offlineQueue";
 import { loadAppSettings } from "@/lib/settings";
+
+const TypedCameraView = CameraView as unknown as React.ComponentType<
+  CameraViewProps & { ref?: React.Ref<CameraView> }
+>;
 
 export default function ScannerScreen() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -39,8 +46,15 @@ export default function ScannerScreen() {
   const [qrPayload, setQrPayload] = useState<QrExamPayload | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(true);
-  const [capturing, setCapturing] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
+  const [busy, setBusy] = useState(false);
+  const [busyMessage, setBusyMessage] = useState("");
+  const [lastCompressedKb, setLastCompressedKb] = useState<number | null>(null);
+  const [annotatedCropUri, setAnnotatedCropUri] = useState<string | null>(null);
+
+  const [jobs, setJobs] = useState<MobileJobItem[]>([]);
+  const [selectedJobCode, setSelectedJobCode] = useState("");
   const [students, setStudents] = useState<MobileStudentItem[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [discursiveText, setDiscursiveText] = useState("0");
@@ -48,13 +62,29 @@ export default function ScannerScreen() {
   const [lastResultSummary, setLastResultSummary] = useState<string | null>(null);
   const [manualModalOpen, setManualModalOpen] = useState(false);
 
+  const loadInitialData = useCallback(async () => {
+    const s = await loadAppSettings();
+    setQrSecret(s.qrHmacSecret);
+    if (s.authToken) {
+      try {
+        const list = await fetchJobs();
+        setJobs(list);
+        if (list.length > 0 && !selectedJobCode) {
+          setSelectedJobCode(list[0]!.publicJobCode);
+        }
+      } catch {
+        // modo offline ou servidor indisponivel
+      }
+    }
+  }, [selectedJobCode]);
+
   useEffect(() => {
-    void loadAppSettings().then((s) => setQrSecret(s.qrHmacSecret));
+    void loadInitialData();
     const unsub = NetInfo.addEventListener((state) => {
-      setIsOnline(Boolean(state.isConnected));
+      setIsOnline(state.isConnected !== false);
     });
     return () => unsub();
-  }, []);
+  }, [loadInitialData]);
 
   function handleBarcodeScanned(result: BarcodeScanningResult) {
     if (!result.data || result.data === qrRaw) return;
@@ -69,9 +99,11 @@ export default function ScannerScreen() {
     }
 
     setQrPayload(decoded.payload);
+    setSelectedJobCode(decoded.payload.jc);
     setSelectedStudentId(decoded.payload.st?.id ?? null);
     setLastResultSummary(null);
     setLastSubmissionId(null);
+    setAnnotatedCropUri(null);
 
     if (isOnline && !decoded.payload.st) {
       void fetchJobStudents(decoded.payload.jc)
@@ -80,60 +112,103 @@ export default function ScannerScreen() {
     }
   }
 
-  async function handleCaptureAndGrade() {
-    if (!cameraRef.current || !qrRaw || !qrPayload) return;
-    setCapturing(true);
-    try {
-      const pic = await cameraRef.current.takePictureAsync({ quality: 0.88 });
-      if (!pic?.uri) {
-        setLastResultSummary("Falha ao capturar imagem da câmera.");
-        return;
-      }
+  async function processPhotoUri(rawUri: string, explicitJobCode?: string) {
+    const effectiveJobCode = (explicitJobCode || qrPayload?.jc || selectedJobCode).trim();
+    if (!effectiveJobCode) {
+      setLastResultSummary("Selecione um lote ou aponte a câmera para o QR Code da prova.");
+      return;
+    }
 
+    setBusy(true);
+    setBusyMessage("Comprimindo imagem (<= 350 KB)...");
+    setAnnotatedCropUri(null);
+    try {
+      const compressed = await compressOmrPhoto(rawUri);
+      setLastCompressedKb(compressed.sizeKb);
       const discScore = Number(discursiveText.replace(",", ".")) || 0;
 
       if (!isOnline) {
         await enqueueOfflineScan({
-          photoUri: pic.uri,
-          qrRaw,
-          variationCode: qrPayload.vc,
-          jobCode: qrPayload.jc,
+          photoUri: compressed.uri,
+          qrRaw: qrRaw || "",
+          variationCode: qrPayload?.vc || effectiveJobCode,
+          jobCode: effectiveJobCode,
           studentId: selectedStudentId,
           discursiveScore: discScore,
         });
         setLastResultSummary(
-          `Salvo na Fila Offline SQLite (${qrPayload.vc}). Será enviado quando houver internet.`,
+          `Salvo na Fila Offline (${compressed.sizeKb} KB). Será sincronizado quando houver internet.`,
         );
         return;
       }
 
+      setBusyMessage("Acordando motor OMR e corrigindo...");
       try {
         const res = await uploadOmrPhoto({
-          jobCode: qrPayload.jc,
-          photoUri: pic.uri,
+          jobCode: effectiveJobCode,
+          photoUri: compressed.uri,
+          fileBlob: compressed.blob,
           studentId: selectedStudentId,
           discursiveScore: discScore,
         });
         setLastSubmissionId(res.submission.id);
+        const cropB64 = res.omr.annotatedImageBase64
+          ? `data:image/jpeg;base64,${res.omr.annotatedImageBase64}`
+          : res.submission.scanImageBase64 || null;
+        setAnnotatedCropUri(cropB64);
         setLastResultSummary(
-          `Corrigida! Obj: ${res.submission.objectiveScore.toFixed(2)} · Disc: ${res.submission.discursiveScore.toFixed(2)} · Final: ${res.submission.finalScore.toFixed(2)} / ${res.submission.maxScore.toFixed(2)}`,
+          `Corrigida (${res.submission.variationCode}) · Obj: ${res.submission.objectiveScore.toFixed(2)} · Disc: ${res.submission.discursiveScore.toFixed(2)} · Final: ${res.submission.finalScore.toFixed(2)} / ${res.submission.maxScore.toFixed(2)}`,
         );
-      } catch {
-        await enqueueOfflineScan({
-          photoUri: pic.uri,
-          qrRaw,
-          variationCode: qrPayload.vc,
-          jobCode: qrPayload.jc,
-          studentId: selectedStudentId,
-          discursiveScore: discScore,
-        });
-        setLastResultSummary(
-          `Sem resposta do servidor. Foto salva na Fila Offline (${qrPayload.vc}).`,
-        );
+        if (students.length === 0) {
+          void fetchJobStudents(effectiveJobCode).then(setStudents).catch(() => {});
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Falha ao enviar para o servidor.";
+        if (msg.includes("HTTP 4") && !msg.includes("429")) {
+          setLastResultSummary(msg);
+        } else {
+          await enqueueOfflineScan({
+            photoUri: compressed.uri,
+            qrRaw: qrRaw || "",
+            variationCode: qrPayload?.vc || effectiveJobCode,
+            jobCode: effectiveJobCode,
+            studentId: selectedStudentId,
+            discursiveScore: discScore,
+          });
+          setLastResultSummary(`Servidor indisponível (${msg}). Foto salva na Fila Offline.`);
+        }
       }
     } finally {
-      setCapturing(false);
+      setBusy(false);
+      setBusyMessage("");
     }
+  }
+
+  async function handleCaptureAndGrade() {
+    if (!cameraRef.current || !qrPayload) return;
+    setBusy(true);
+    setBusyMessage("Capturando foto OMR...");
+    try {
+      const pic = await cameraRef.current.takePictureAsync({ quality: 0.9 });
+      if (!pic?.uri) {
+        setLastResultSummary("Falha ao capturar imagem da câmera.");
+        return;
+      }
+      await processPhotoUri(pic.uri, qrPayload.jc);
+    } finally {
+      setBusy(false);
+      setBusyMessage("");
+    }
+  }
+
+  async function handlePickFromGallery() {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 1,
+      allowsEditing: false,
+    });
+    if (result.canceled || !result.assets?.[0]?.uri) return;
+    await processPhotoUri(result.assets[0].uri);
   }
 
   async function handleSaveManualPatch() {
@@ -148,99 +223,204 @@ export default function ScannerScreen() {
     setManualModalOpen(false);
   }
 
-  if (!permission) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color="#4f46e5" />
-      </View>
-    );
-  }
-
-  if (!permission.granted) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.permTitle}>Permissão de Câmera Necessária</Text>
-        <Text style={styles.permText}>
-          Autorize a câmera para ler o QR Code e capturar o cartão-resposta OMR.
-        </Text>
-        <Pressable onPress={() => void requestPermission()} style={styles.primaryBtn}>
-          <Text style={styles.primaryBtnText}>Permitir Câmera</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  const isWeb = Platform.OS === "web";
+  const cameraDenied = !isWeb && permission && !permission.granted;
 
   return (
     <View style={styles.root}>
-      <TypedCameraView
-        ref={cameraRef}
-        style={styles.camera}
-        facing="back"
-        barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-        onBarcodeScanned={handleBarcodeScanned}
-      >
-        <View style={styles.topStatusBar}>
-          <View style={[styles.badge, isOnline ? styles.badgeOnline : styles.badgeOffline]}>
-            <Text style={styles.badgeText}>{isOnline ? "Online" : "Modo Offline (SQLite)"}</Text>
-          </View>
-          {qrPayload ? (
-            <View style={styles.badgeQrOk}>
-              <Text style={styles.badgeText}>QR OK · {qrPayload.vc}</Text>
+      {!isWeb && permission?.granted ? (
+        <View style={styles.cameraContainer}>
+          <TypedCameraView
+            ref={cameraRef}
+            style={styles.camera}
+            facing="back"
+            enableTorch={torchOn}
+            barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+            onBarcodeScanned={handleBarcodeScanned}
+          >
+            <View style={styles.topStatusBar}>
+              <View style={[styles.badge, isOnline ? styles.badgeOnline : styles.badgeOffline]}>
+                <Text style={styles.badgeText}>
+                  {isOnline ? "Online" : "Modo Offline (SQLite)"}
+                </Text>
+              </View>
+              {qrPayload ? (
+                <View style={styles.badgeQrOk}>
+                  <Text style={styles.badgeText}>QR OK · {qrPayload.vc}</Text>
+                </View>
+              ) : (
+                <View style={styles.badgeIdle}>
+                  <Text style={styles.badgeText}>
+                    {qrError || "Aponte para o QR + 4 marcas OMR"}
+                  </Text>
+                </View>
+              )}
+              <Pressable
+                onPress={() => setTorchOn((v) => !v)}
+                style={[styles.torchBtn, torchOn && styles.torchBtnOn]}
+                accessibilityLabel="Alternar lanterna"
+              >
+                <Ionicons
+                  name={torchOn ? "flash" : "flash-off"}
+                  size={16}
+                  color="#ffffff"
+                />
+              </Pressable>
             </View>
-          ) : (
-            <View style={styles.badgeIdle}>
-              <Text style={styles.badgeText}>{qrError || "Aponte para o QR + 4 marcas OMR"}</Text>
+
+            {/* Moldura visual dos 4 fiduciais OMR */}
+            <View style={styles.guideFrame}>
+              <View style={[styles.corner, styles.cornerTL]} />
+              <View style={[styles.corner, styles.cornerTR]} />
+              <View style={[styles.corner, styles.cornerBL]} />
+              <View style={[styles.corner, styles.cornerBR]} />
+              <Text style={styles.guideHint}>Alinhe os 4 quadrados fiduciais dentro da moldura</Text>
             </View>
-          )}
+          </TypedCameraView>
         </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.webFallbackBox}>
+          <View style={styles.topRowCompact}>
+            <View style={[styles.badge, isOnline ? styles.badgeOnline : styles.badgeOffline]}>
+              <Text style={styles.badgeText}>{isOnline ? "Online" : "Offline"}</Text>
+            </View>
+            {lastCompressedKb !== null ? (
+              <View style={styles.badgeIdle}>
+                <Text style={styles.badgeText}>Foto: {lastCompressedKb} KB (&lt;= 350 KB)</Text>
+              </View>
+            ) : null}
+          </View>
 
-        <View style={styles.guideFrame} />
-
-        <View style={styles.bottomPanel}>
-          {qrPayload?.st ? (
-            <Text style={styles.studentBanner}>
-              Nominal: {qrPayload.st.name} ({qrPayload.st.code})
+          <View style={styles.fallbackCard}>
+            <Ionicons name="camera-outline" size={34} color="#4f46e5" />
+            <Text style={styles.permTitle}>
+              {cameraDenied
+                ? "Permissão de Câmera Negada"
+                : "Scanner OMR (Upload de Foto / Galeria)"}
             </Text>
-          ) : qrPayload ? (
-            <Text style={styles.studentBanner}>
-              Prova Avulsa ({qrPayload.vc}) · Nota Discursiva: {discursiveText}
+            <Text style={styles.permText}>
+              {cameraDenied
+                ? "Autorize a câmera para ler ao vivo ou escolha uma foto da galeria abaixo."
+                : "Selecione o lote avaliado e envie uma foto do cartão-resposta para corrigir automaticamente."}
             </Text>
-          ) : null}
+            {cameraDenied ? (
+              <Pressable onPress={() => void requestPermission()} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>Permitir Câmera</Text>
+              </Pressable>
+            ) : null}
 
-          {lastResultSummary ? (
-            <View style={styles.resultBox}>
-              <Text style={styles.resultText}>{lastResultSummary}</Text>
+            <Text style={styles.jobSelectorLabel}>Lote para correção por foto:</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.jobChipsRow}>
+              {jobs.map((j) => {
+                const active = selectedJobCode === j.publicJobCode;
+                return (
+                  <Pressable
+                    key={j.id}
+                    onPress={() => setSelectedJobCode(j.publicJobCode)}
+                    style={[styles.jobChip, active && styles.jobChipActive]}
+                  >
+                    <Text style={[styles.jobChipText, active && styles.jobChipTextActive]}>
+                      {j.publicJobCode} · {j.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <TextInput
+              value={selectedJobCode}
+              onChangeText={setSelectedJobCode}
+              autoCapitalize="characters"
+              placeholder="Código do lote (ex: MP-A1B2C3)"
+              style={styles.jobCodeInput}
+            />
+          </View>
+
+          {annotatedCropUri ? (
+            <View style={styles.cropCard}>
+              <Text style={styles.cropTitle}>Recorte OMR Auditável (Homografia)</Text>
+              <Image
+                source={{ uri: annotatedCropUri }}
+                style={styles.cropImage}
+                resizeMode="contain"
+              />
             </View>
           ) : null}
+        </ScrollView>
+      )}
 
-          <View style={styles.controlsRow}>
-            <Pressable
-              onPress={() => setManualModalOpen(true)}
-              disabled={!qrPayload}
-              style={[styles.secondaryBtn, !qrPayload && styles.disabled]}
-            >
-              <Text style={styles.secondaryBtnText}>Vincular / Discursiva</Text>
-            </Pressable>
+      {/* Painel inferior compartilhado (Camera + Galeria + Resultado + Discursiva) */}
+      <View style={styles.bottomPanel}>
+        {qrPayload?.st ? (
+          <Text style={styles.studentBanner}>
+            Nominal: {qrPayload.st.name} ({qrPayload.st.code})
+          </Text>
+        ) : qrPayload ? (
+          <Text style={styles.studentBanner}>
+            Prova Avulsa ({qrPayload.vc}) · Discursiva: {discursiveText}
+          </Text>
+        ) : selectedJobCode ? (
+          <Text style={styles.studentBanner}>
+            Lote selecionado: {selectedJobCode}
+            {lastCompressedKb !== null ? ` · Última foto: ${lastCompressedKb} KB` : ""}
+          </Text>
+        ) : null}
 
+        {!isWeb && annotatedCropUri ? (
+          <Image
+            source={{ uri: annotatedCropUri }}
+            style={styles.cropThumbNative}
+            resizeMode="contain"
+          />
+        ) : null}
+
+        {busy ? (
+          <View style={styles.loadingBanner}>
+            <ActivityIndicator size="small" color="#ffffff" />
+            <Text style={styles.loadingText}>{busyMessage || "Processando OMR..."}</Text>
+          </View>
+        ) : null}
+
+        {lastResultSummary ? (
+          <View style={styles.resultBox}>
+            <Text style={styles.resultText}>{lastResultSummary}</Text>
+          </View>
+        ) : null}
+
+        <View style={styles.controlsRow}>
+          <Pressable
+            onPress={() => setManualModalOpen(true)}
+            disabled={!qrPayload && !lastSubmissionId}
+            style={[styles.secondaryBtn, !qrPayload && !lastSubmissionId && styles.disabled]}
+          >
+            <Ionicons name="person-add-outline" size={16} color="#ffffff" />
+            <Text style={styles.secondaryBtnText}>Vincular</Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => void handlePickFromGallery()}
+            disabled={busy}
+            style={[styles.galleryBtn, busy && styles.disabled]}
+          >
+            <Ionicons name="images-outline" size={16} color="#ffffff" />
+            <Text style={styles.secondaryBtnText}>Galeria</Text>
+          </Pressable>
+
+          {!isWeb && permission?.granted ? (
             <Pressable
               onPress={() => void handleCaptureAndGrade()}
-              disabled={!qrPayload || capturing}
-              style={[styles.captureBtn, (!qrPayload || capturing) && styles.disabled]}
+              disabled={!qrPayload || busy}
+              style={[styles.captureBtn, (!qrPayload || busy) && styles.disabled]}
             >
-              {capturing ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <Text style={styles.captureBtnText}>Capturar & Corrigir</Text>
-              )}
+              <Text style={styles.captureBtnText}>Capturar &amp; Corrigir</Text>
             </Pressable>
-          </View>
+          ) : null}
         </View>
-      </TypedCameraView>
+      </View>
 
       <Modal visible={manualModalOpen} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Vínculo de Aluno & Discursiva</Text>
+            <Text style={styles.modalTitle}>Vínculo de Aluno &amp; Discursiva</Text>
 
             <Text style={styles.modalLabel}>Nota das Questões Discursivas</Text>
             <TextInput
@@ -291,66 +471,170 @@ export default function ScannerScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#000000" },
-  center: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-    backgroundColor: "#f8fafc",
-  },
-  permTitle: { fontSize: 18, fontWeight: "700", color: "#0f172a", marginBottom: 8 },
-  permText: { fontSize: 13, color: "#475569", textAlign: "center", marginBottom: 16 },
+  root: { flex: 1, backgroundColor: "#0f172a" },
+  cameraContainer: { flex: 1 },
   camera: { flex: 1, justifyContent: "space-between", padding: 16 },
-  topStatusBar: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 },
+  topStatusBar: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 4 },
+  topRowCompact: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
   badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   badgeOnline: { backgroundColor: "#059669" },
   badgeOffline: { backgroundColor: "#d97706" },
   badgeQrOk: { backgroundColor: "#4f46e5", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  badgeIdle: { backgroundColor: "rgba(15,23,42,0.75)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  badgeIdle: { backgroundColor: "rgba(30,41,59,0.88)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   badgeText: { color: "#ffffff", fontSize: 11, fontWeight: "700" },
+  torchBtn: {
+    marginLeft: "auto",
+    backgroundColor: "rgba(15,23,42,0.8)",
+    padding: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+  },
+  torchBtnOn: { backgroundColor: "#eab308", borderColor: "#fef08a" },
   guideFrame: {
     alignSelf: "center",
     width: "92%",
-    height: 190,
-    borderWidth: 2,
-    borderColor: "#818cf8",
-    borderStyle: "dashed",
-    borderRadius: 12,
+    height: 210,
+    justifyContent: "flex-end",
+    alignItems: "center",
+    paddingBottom: 10,
+    marginBottom: 18,
   },
+  corner: {
+    position: "absolute",
+    width: 28,
+    height: 28,
+    borderColor: "#818cf8",
+  },
+  cornerTL: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 8 },
+  cornerTR: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 8 },
+  cornerBL: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 8 },
+  cornerBR: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 8 },
+  guideHint: {
+    color: "#e2e8f0",
+    fontSize: 11,
+    fontWeight: "600",
+    backgroundColor: "rgba(15,23,42,0.7)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  webFallbackBox: {
+    flexGrow: 1,
+    padding: 16,
+    backgroundColor: "#f8fafc",
+  },
+  fallbackCard: {
+    backgroundColor: "#ffffff",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+    alignItems: "center",
+    gap: 8,
+  },
+  permTitle: { fontSize: 16, fontWeight: "800", color: "#0f172a", textAlign: "center" },
+  permText: { fontSize: 12, color: "#475569", textAlign: "center", marginBottom: 4 },
+  jobSelectorLabel: {
+    alignSelf: "flex-start",
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#334155",
+    marginTop: 6,
+  },
+  jobChipsRow: { maxHeight: 40, alignSelf: "stretch" },
+  jobChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#f1f5f9",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    marginRight: 8,
+  },
+  jobChipActive: { backgroundColor: "#4f46e5", borderColor: "#4f46e5" },
+  jobChipText: { fontSize: 11, fontWeight: "700", color: "#334155" },
+  jobChipTextActive: { color: "#ffffff" },
+  jobCodeInput: {
+    alignSelf: "stretch",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: "#0f172a",
+    backgroundColor: "#ffffff",
+  },
+  cropCard: {
+    marginTop: 12,
+    backgroundColor: "#ffffff",
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+  },
+  cropTitle: { fontSize: 12, fontWeight: "700", color: "#0f172a", marginBottom: 8 },
+  cropImage: { width: "100%", height: 220, borderRadius: 8, backgroundColor: "#f1f5f9" },
+  cropThumbNative: { width: "100%", height: 110, borderRadius: 8, backgroundColor: "#1e293b" },
   bottomPanel: {
-    backgroundColor: "rgba(15,23,42,0.88)",
-    borderRadius: 16,
+    backgroundColor: "#0f172a",
     padding: 14,
-    gap: 10,
+    gap: 8,
+    borderTopWidth: 1,
+    borderColor: "#1e293b",
   },
   studentBanner: { color: "#e2e8f0", fontSize: 12, fontWeight: "600" },
+  loadingBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#312e81",
+    padding: 10,
+    borderRadius: 10,
+  },
+  loadingText: { color: "#ffffff", fontSize: 12, fontWeight: "600" },
   resultBox: { backgroundColor: "#064e3b", padding: 10, borderRadius: 10 },
   resultText: { color: "#ecfdf5", fontSize: 12, fontWeight: "600" },
-  controlsRow: { flexDirection: "row", gap: 10 },
+  controlsRow: { flexDirection: "row", gap: 8 },
   captureBtn: {
     flex: 1,
     backgroundColor: "#4f46e5",
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderRadius: 12,
     alignItems: "center",
+    justifyContent: "center",
   },
-  captureBtnText: { color: "#ffffff", fontWeight: "800", fontSize: 14 },
+  captureBtnText: { color: "#ffffff", fontWeight: "800", fontSize: 13 },
   secondaryBtn: {
+    flexDirection: "row",
+    gap: 6,
     backgroundColor: "#334155",
     paddingHorizontal: 14,
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderRadius: 12,
     alignItems: "center",
+    justifyContent: "center",
+  },
+  galleryBtn: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+    backgroundColor: "#0284c7",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
   },
   secondaryBtnText: { color: "#ffffff", fontWeight: "700", fontSize: 12 },
   primaryBtn: {
     backgroundColor: "#4f46e5",
     paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: 10,
   },
-  primaryBtnText: { color: "#ffffff", fontWeight: "700", fontSize: 14 },
+  primaryBtnText: { color: "#ffffff", fontWeight: "700", fontSize: 13 },
   disabled: { opacity: 0.45 },
   modalBackdrop: {
     flex: 1,

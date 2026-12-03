@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -6,10 +6,19 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
+import { useFocusEffect } from "expo-router";
 import type { ReleaseLevel } from "@mpmv/core";
-import { fetchJobs, updateJobRelease, type MobileJobItem } from "@/lib/api";
+import {
+  fetchJobDetails,
+  fetchJobs,
+  updateJobRelease,
+  type MobileJobItem,
+  type MobileStudentItem,
+  type MobileVariationItem,
+} from "@/lib/api";
 
 const LEVELS: Array<{ id: ReleaseLevel; label: string }> = [
   { id: "private", label: "Privado" },
@@ -20,8 +29,13 @@ const LEVELS: Array<{ id: ReleaseLevel; label: string }> = [
 
 export default function ExamsTabScreen() {
   const [jobs, setJobs] = useState<MobileJobItem[]>([]);
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [expandedJobCode, setExpandedJobCode] = useState<string | null>(null);
+  const [pinsByJob, setPinsByJob] = useState<
+    Record<string, Array<{ variationCode: string; variationPin: string; studentName: string }>>
+  >({});
 
   const loadJobs = useCallback(async () => {
     setErrorMsg(null);
@@ -35,9 +49,11 @@ export default function ExamsTabScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadJobs();
-  }, [loadJobs]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadJobs();
+    }, [loadJobs]),
+  );
 
   async function handleReleaseChange(jobId: string, level: ReleaseLevel) {
     try {
@@ -50,6 +66,30 @@ export default function ExamsTabScreen() {
     }
   }
 
+  async function handleTogglePins(jobCode: string) {
+    if (expandedJobCode === jobCode) {
+      setExpandedJobCode(null);
+      return;
+    }
+    setExpandedJobCode(jobCode);
+    if (!pinsByJob[jobCode]) {
+      try {
+        const details = await fetchJobDetails(jobCode);
+        const stMap = new Map<string, MobileStudentItem>(
+          details.students.map((s) => [s.id, s]),
+        );
+        const mapped = details.variations.map((v: MobileVariationItem) => ({
+          variationCode: v.variationCode,
+          variationPin: v.variationPin || "—",
+          studentName: v.studentId ? stMap.get(v.studentId)?.fullName || "Aluno" : "Avulsa",
+        }));
+        setPinsByJob((prev) => ({ ...prev, [jobCode]: mapped }));
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Erro ao carregar PINs.");
+      }
+    }
+  }
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -58,11 +98,25 @@ export default function ExamsTabScreen() {
     );
   }
 
+  const filtered = jobs.filter((j) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return `${j.publicJobCode} ${j.title}`.toLowerCase().includes(q);
+  });
+
   return (
     <View style={styles.root}>
+      <View style={styles.searchBar}>
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Buscar por título ou código do lote..."
+          style={styles.searchInput}
+        />
+      </View>
       {errorMsg ? <Text style={styles.errorBanner}>{errorMsg}</Text> : null}
       <FlatList
-        data={jobs}
+        data={filtered}
         keyExtractor={(j) => j.id}
         contentContainerStyle={styles.listContent}
         contentInsetAdjustmentBehavior="automatic"
@@ -71,37 +125,68 @@ export default function ExamsTabScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyTitle}>Nenhum lote gerado</Text>
+            <Text style={styles.emptyTitle}>Nenhum lote encontrado</Text>
             <Text style={styles.emptySubtitle}>
               Gere uma prova ou cartão Só Gabarito no painel Web para gerenciar aqui.
             </Text>
           </View>
         }
-        renderItem={({ item }) => (
-          <View style={styles.card}>
-            <Text style={styles.jobCode}>{item.publicJobCode}</Text>
-            <Text style={styles.title}>{item.title}</Text>
-            <Text style={styles.meta}>
-              {item.totalVariations} variações · {item.submissionCount} corrigidas
-            </Text>
-            <View style={styles.segmentRow}>
-              {LEVELS.map((lvl) => {
-                const active = item.releaseLevel === lvl.id;
-                return (
-                  <Pressable
-                    key={lvl.id}
-                    onPress={() => void handleReleaseChange(item.id, lvl.id)}
-                    style={[styles.segmentBtn, active && styles.segmentBtnActive]}
-                  >
-                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                      {lvl.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+        renderItem={({ item }) => {
+          const isOpen = expandedJobCode === item.publicJobCode;
+          const pins = pinsByJob[item.publicJobCode] || [];
+          return (
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.jobCode}>{item.publicJobCode}</Text>
+                <Pressable
+                  onPress={() => void handleTogglePins(item.publicJobCode)}
+                  style={styles.pinToggleBtn}
+                >
+                  <Text style={styles.pinToggleText}>
+                    {isOpen ? "Ocultar PINs" : "Ver PINs"}
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={styles.title}>{item.title}</Text>
+              <Text style={styles.meta}>
+                {item.totalVariations} variações · {item.submissionCount} corrigidas
+              </Text>
+              <View style={styles.segmentRow}>
+                {LEVELS.map((lvl) => {
+                  const active = item.releaseLevel === lvl.id;
+                  return (
+                    <Pressable
+                      key={lvl.id}
+                      onPress={() => void handleReleaseChange(item.id, lvl.id)}
+                      style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                    >
+                      <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                        {lvl.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {isOpen ? (
+                <View style={styles.pinsDrawer}>
+                  {pins.length === 0 ? (
+                    <Text style={styles.pinEmpty}>Carregando PINs das variações...</Text>
+                  ) : (
+                    pins.map((p) => (
+                      <View key={p.variationCode} style={styles.pinRow}>
+                        <Text style={styles.pinVar}>{p.variationCode}</Text>
+                        <Text style={styles.pinStudent} numberOfLines={1}>
+                          {p.studentName}
+                        </Text>
+                        <Text style={styles.pinCode}>{p.variationPin}</Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+              ) : null}
             </View>
-          </View>
-        )}
+          );
+        }}
       />
     </View>
   );
@@ -110,19 +195,56 @@ export default function ExamsTabScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#f8fafc" },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  errorBanner: { margin: 12, padding: 10, backgroundColor: "#fee2e2", color: "#991b1b", borderRadius: 8, fontSize: 12 },
+  searchBar: {
+    padding: 12,
+    backgroundColor: "#ffffff",
+    borderBottomWidth: 1,
+    borderColor: "#e2e8f0",
+  },
+  searchInput: {
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    backgroundColor: "#f8fafc",
+  },
+  errorBanner: {
+    margin: 12,
+    padding: 10,
+    backgroundColor: "#fee2e2",
+    color: "#991b1b",
+    borderRadius: 8,
+    fontSize: 12,
+  },
   listContent: { padding: 14, gap: 12 },
   emptyBox: { padding: 28, alignItems: "center" },
   emptyTitle: { fontSize: 16, fontWeight: "700", color: "#0f172a" },
   emptySubtitle: { fontSize: 13, color: "#64748b", textAlign: "center", marginTop: 6 },
-  card: { backgroundColor: "#ffffff", borderRadius: 12, padding: 14, borderWidth: 1, borderColor: "#e2e8f0", gap: 6 },
+  card: {
+    backgroundColor: "#ffffff",
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+    gap: 6,
+  },
+  cardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   jobCode: { fontSize: 12, fontWeight: "800", color: "#4f46e5" },
+  pinToggleBtn: {
+    backgroundColor: "#eef2ff",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  pinToggleText: { fontSize: 11, fontWeight: "700", color: "#4338ca" },
   title: { fontSize: 15, fontWeight: "700", color: "#0f172a" },
   meta: { fontSize: 12, color: "#64748b" },
   segmentRow: { flexDirection: "row", gap: 6, marginTop: 6 },
   segmentBtn: {
     flex: 1,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#cbd5e1",
@@ -132,4 +254,24 @@ const styles = StyleSheet.create({
   segmentBtnActive: { backgroundColor: "#4f46e5", borderColor: "#4f46e5" },
   segmentText: { fontSize: 11, fontWeight: "700", color: "#334155" },
   segmentTextActive: { color: "#ffffff" },
+  pinsDrawer: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderColor: "#e2e8f0",
+    gap: 6,
+  },
+  pinEmpty: { fontSize: 12, color: "#64748b" },
+  pinRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  pinVar: { fontSize: 12, fontWeight: "700", color: "#0f172a" },
+  pinStudent: { flex: 1, fontSize: 12, color: "#475569" },
+  pinCode: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#065f46",
+    backgroundColor: "#d1fae5",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
 });
