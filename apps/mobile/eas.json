@@ -10,6 +10,9 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_APP_URL": "https://minha-prova-minha-vida.vercel.app"
+      },
       "android": {
         "buildType": "apk"
       },
@@ -19,6 +22,9 @@
     },
     "production": {
       "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_APP_URL": "https://minha-prova-minha-vida.vercel.app"
+      },
       "android": {
         "buildType": "app-bundle"
       }

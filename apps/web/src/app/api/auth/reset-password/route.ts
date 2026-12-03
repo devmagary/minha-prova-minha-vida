@@ -39,8 +39,8 @@ export async function POST(req: NextRequest) {
       ok: true,
       updated: result.updated,
       message: result.updated
-        ? "Senha redefinida no modo local. Você já pode entrar com a nova senha."
-        : "Solicitação registrada no modo local (para redefinir localmente, informe a nova senha com 6+ caracteres).",
+        ? "Senha redefinida com sucesso. Você já pode entrar com a nova senha."
+        : "Solicitação registrada. Para definir uma nova senha agora, preencha o campo com pelo menos 6 caracteres.",
     });
   } catch {
     return NextResponse.json({ error: "Falha ao processar recuperação de senha." }, { status: 400 });

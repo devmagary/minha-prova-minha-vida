@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getAuthenticatedTeacher } from "@/lib/auth";
+import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -8,5 +8,9 @@ export async function GET(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ authenticated: false }, { status: 401 });
   }
-  return NextResponse.json({ authenticated: true, user });
+  return NextResponse.json({
+    authenticated: true,
+    user,
+    qrVerificationKey: getQrHmacSecret(),
+  });
 }

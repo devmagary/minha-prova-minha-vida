@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import {
   createSignedSessionToken,
+  getQrHmacSecret,
   isSupabaseConfigured,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
           ok: true,
           email,
           token,
+          qrVerificationKey: getQrHmacSecret(),
           mode: "supabase",
           needsEmailConfirmation: !data.session,
         },
@@ -82,7 +84,14 @@ export async function POST(req: NextRequest) {
     const user = await registerLocalUser({ email, password, displayName });
     const token = createSignedSessionToken(user.email);
     const res = NextResponse.json(
-      { ok: true, email: user.email, displayName: user.displayName, token, mode: "local" },
+      {
+        ok: true,
+        email: user.email,
+        displayName: user.displayName,
+        token,
+        qrVerificationKey: getQrHmacSecret(),
+        mode: "local",
+      },
       { status: 201 },
     );
     res.cookies.set(SESSION_COOKIE_NAME, token, {

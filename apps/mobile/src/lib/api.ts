@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 import type { ReleaseLevel } from "@mpmv/core";
-import { loadAppSettings } from "./settings";
+import { loadAppSettings, saveAppSettings } from "./settings";
 
 export interface MobileJobItem {
   id: string;
@@ -47,6 +47,43 @@ export interface MobileSubmissionResponse {
   };
 }
 
+export class ApiClientError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiClientError";
+    this.status = status;
+  }
+}
+
+export function toFriendlyNetworkError(err: unknown, status?: number): string {
+  if (status === 502 || status === 503) {
+    return "O sistema está iniciando, aguarde alguns segundos e tente novamente.";
+  }
+  if (status === 401 || status === 403) {
+    return "Sua sessão expirou. Entre novamente na sua conta.";
+  }
+  if (status === 429) {
+    return "Muitas correções em seguida. Aguarde um instante e tente novamente.";
+  }
+  if (status && status >= 400) {
+    return "Não foi possível concluir esta ação agora. Verifique os dados e tente novamente.";
+  }
+  if (err instanceof ApiClientError) {
+    return err.message;
+  }
+  const raw = err instanceof Error ? err.message.toLowerCase() : "";
+  if (
+    raw.includes("network") ||
+    raw.includes("failed to fetch") ||
+    raw.includes("timeout") ||
+    raw.includes("abort")
+  ) {
+    return "Sem conexão com a internet no momento.";
+  }
+  return "Não foi possível concluir agora. Tente novamente.";
+}
+
 async function fetchWithRetry(
   url: string,
   init: RequestInit = {},
@@ -59,7 +96,10 @@ async function fetchWithRetry(
       if (res.status !== 502 && res.status !== 503) {
         return res;
       }
-      lastErr = new Error(`Servidor acordando (${res.status}).`);
+      lastErr = new ApiClientError(
+        "O sistema está iniciando, aguarde alguns segundos e tente novamente.",
+        res.status,
+      );
     } catch (err) {
       lastErr = err;
     }
@@ -67,7 +107,16 @@ async function fetchWithRetry(
       await new Promise((r) => setTimeout(r, 900));
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error("Falha de rede ao conectar ao servidor.");
+  if (lastErr instanceof ApiClientError) throw lastErr;
+  throw new Error(toFriendlyNetworkError(lastErr));
+}
+
+async function resolveBaseUrl(explicit?: string): Promise<string> {
+  if (explicit && explicit.trim()) {
+    return explicit.trim().replace(/\/+$/, "");
+  }
+  const settings = await loadAppSettings();
+  return settings.apiBaseUrl;
 }
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -83,21 +132,37 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
 }
 
 export async function loginTeacher(params: {
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
   email: string;
   password: string;
-}): Promise<{ ok: boolean; token?: string; email?: string; error?: string }> {
-  const base = params.apiBaseUrl.replace(/\/+$/, "");
+}): Promise<{
+  ok: boolean;
+  token?: string;
+  email?: string;
+  qrVerificationKey?: string;
+  error?: string;
+}> {
+  const base = await resolveBaseUrl(params.apiBaseUrl);
   const res = await fetchWithRetry(`${base}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: params.email, password: params.password }),
   });
-  return (await res.json()) as { ok: boolean; token?: string; email?: string; error?: string };
+  const data = (await res.json()) as {
+    ok: boolean;
+    token?: string;
+    email?: string;
+    qrVerificationKey?: string;
+    error?: string;
+  };
+  if (data.ok && data.qrVerificationKey) {
+    await saveAppSettings({ qrHmacSecret: data.qrVerificationKey });
+  }
+  return data;
 }
 
 export async function registerTeacher(params: {
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
   email: string;
   password: string;
   displayName?: string;
@@ -105,10 +170,11 @@ export async function registerTeacher(params: {
   ok: boolean;
   token?: string;
   email?: string;
+  qrVerificationKey?: string;
   error?: string;
   needsEmailConfirmation?: boolean;
 }> {
-  const base = params.apiBaseUrl.replace(/\/+$/, "");
+  const base = await resolveBaseUrl(params.apiBaseUrl);
   const res = await fetchWithRetry(`${base}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -118,21 +184,26 @@ export async function registerTeacher(params: {
       displayName: params.displayName,
     }),
   });
-  return (await res.json()) as {
+  const data = (await res.json()) as {
     ok: boolean;
     token?: string;
     email?: string;
+    qrVerificationKey?: string;
     error?: string;
     needsEmailConfirmation?: boolean;
   };
+  if (data.ok && data.qrVerificationKey) {
+    await saveAppSettings({ qrHmacSecret: data.qrVerificationKey });
+  }
+  return data;
 }
 
 export async function requestPasswordReset(params: {
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
   email: string;
   newPassword?: string;
 }): Promise<{ ok: boolean; message?: string; error?: string }> {
-  const base = params.apiBaseUrl.replace(/\/+$/, "");
+  const base = await resolveBaseUrl(params.apiBaseUrl);
   const res = await fetchWithRetry(`${base}/api/auth/reset-password`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -144,60 +215,61 @@ export async function requestPasswordReset(params: {
   return (await res.json()) as { ok: boolean; message?: string; error?: string };
 }
 
-export async function testServerConnection(apiBaseUrl: string): Promise<{
+export async function testServerConnection(apiBaseUrl?: string): Promise<{
   ok: boolean;
-  latencyMs: number;
   authenticated: boolean;
   email?: string;
   message: string;
 }> {
-  const base = apiBaseUrl.trim().replace(/\/+$/, "");
   const settings = await loadAppSettings();
+  const base = (apiBaseUrl?.trim() || settings.apiBaseUrl).replace(/\/+$/, "");
   const headers: Record<string, string> = {};
   if (settings.authToken) {
     headers.Authorization = `Bearer ${settings.authToken}`;
   }
-  const t0 = Date.now();
   try {
     const res = await fetch(`${base}/api/auth/me`, { headers });
-    const latencyMs = Date.now() - t0;
     if (res.ok) {
-      const data = (await res.json()) as { user?: { email?: string } };
+      const data = (await res.json()) as {
+        user?: { email?: string };
+        qrVerificationKey?: string;
+      };
+      if (data.qrVerificationKey) {
+        await saveAppSettings({ qrHmacSecret: data.qrVerificationKey });
+      }
       return {
         ok: true,
-        latencyMs,
         authenticated: true,
         email: data.user?.email,
-        message: `Conectado (${latencyMs}ms) · Sessão ativa (${data.user?.email || "professor"}).`,
+        message: "Conexão funcionando normalmente.",
       };
     }
     if (res.status === 401) {
       return {
         ok: true,
-        latencyMs,
         authenticated: false,
-        message: `Servidor acessível (${latencyMs}ms), faça login para autenticar.`,
+        message: "Conexão ativa. Entre na sua conta para começar.",
       };
     }
     return {
       ok: false,
-      latencyMs,
       authenticated: false,
-      message: `Servidor respondeu HTTP ${res.status}.`,
+      message: toFriendlyNetworkError(null, res.status),
     };
   } catch (err) {
     return {
       ok: false,
-      latencyMs: Date.now() - t0,
       authenticated: false,
-      message: err instanceof Error ? err.message : "Falha ao alcançar o servidor.",
+      message: toFriendlyNetworkError(err),
     };
   }
 }
 
 export async function fetchJobs(): Promise<MobileJobItem[]> {
   const res = await apiFetch("/api/jobs");
-  if (!res.ok) throw new Error(`Falha ao listar lotes de avaliações (HTTP ${res.status}).`);
+  if (!res.ok) {
+    throw new ApiClientError("Não foi possível carregar suas provas agora.", res.status);
+  }
   const data = (await res.json()) as { jobs: MobileJobItem[] };
   return data.jobs;
 }
@@ -208,7 +280,9 @@ export async function fetchJobDetails(jobIdOrCode: string): Promise<{
   students: MobileStudentItem[];
 }> {
   const res = await apiFetch(`/api/jobs/${encodeURIComponent(jobIdOrCode)}`);
-  if (!res.ok) throw new Error(`Falha ao carregar detalhes do lote (HTTP ${res.status}).`);
+  if (!res.ok) {
+    throw new ApiClientError("Não foi possível abrir os detalhes desta prova.", res.status);
+  }
   return (await res.json()) as {
     job: MobileJobItem;
     variations: MobileVariationItem[];
@@ -247,7 +321,9 @@ export async function updateJobRelease(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ releaseLevel, releaseAt: null }),
   });
-  if (!res.ok) throw new Error("Falha ao atualizar política de liberação.");
+  if (!res.ok) {
+    throw new ApiClientError("Não foi possível atualizar a liberação das notas.", res.status);
+  }
 }
 
 export async function uploadOmrPhoto(params: {
@@ -259,17 +335,17 @@ export async function uploadOmrPhoto(params: {
 }): Promise<MobileSubmissionResponse> {
   const form = new FormData();
   if (params.fileBlob) {
-    form.append("file", params.fileBlob, "cartao-omr.jpg");
+    form.append("file", params.fileBlob, "cartao-resposta.jpg");
   } else if (Platform.OS === "web") {
     const fileRes = await fetch(params.photoUri);
     const blob = await fileRes.blob();
-    form.append("file", blob, "cartao-omr.jpg");
+    form.append("file", blob, "cartao-resposta.jpg");
   } else {
     form.append(
       "file",
       {
         uri: params.photoUri,
-        name: "cartao-omr.jpg",
+        name: "cartao-resposta.jpg",
         type: "image/jpeg",
       } as unknown as Blob,
     );
@@ -287,7 +363,7 @@ export async function uploadOmrPhoto(params: {
   });
   const data = (await res.json()) as MobileSubmissionResponse & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Erro HTTP ${res.status}`);
+    throw new ApiClientError(data.error || toFriendlyNetworkError(null, res.status), res.status);
   }
   return data;
 }
@@ -305,6 +381,6 @@ export async function patchSubmissionManual(
     }),
   });
   if (!res.ok) {
-    throw new Error("Falha ao salvar vínculo/nota discursiva.");
+    throw new ApiClientError("Não foi possível salvar o aluno e a nota discursiva.", res.status);
   }
 }

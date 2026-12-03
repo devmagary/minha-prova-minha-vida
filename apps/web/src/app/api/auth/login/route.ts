@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import {
   createSignedSessionToken,
+  getQrHmacSecret,
   isSupabaseConfigured,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
@@ -38,10 +39,16 @@ export async function POST(req: NextRequest) {
       );
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
-        return NextResponse.json({ error: "E-mail ou senha inválidos no Supabase Auth." }, { status: 401 });
+        return NextResponse.json({ error: "E-mail ou senha inválidos." }, { status: 401 });
       }
       const token = createSignedSessionToken(email);
-      const res = NextResponse.json({ ok: true, email, token, mode: "supabase" });
+      const res = NextResponse.json({
+        ok: true,
+        email,
+        token,
+        qrVerificationKey: getQrHmacSecret(),
+        mode: "supabase",
+      });
       cookiesToSet.forEach(({ name, value, options }) => {
         res.cookies.set(name, value, options as Parameters<typeof res.cookies.set>[2]);
       });
@@ -59,7 +66,13 @@ export async function POST(req: NextRequest) {
     }
 
     const token = createSignedSessionToken(email);
-    const res = NextResponse.json({ ok: true, email, token, mode: "local" });
+    const res = NextResponse.json({
+      ok: true,
+      email,
+      token,
+      qrVerificationKey: getQrHmacSecret(),
+      mode: "local",
+    });
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",
