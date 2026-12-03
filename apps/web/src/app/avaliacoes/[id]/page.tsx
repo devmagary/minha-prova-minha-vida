@@ -54,8 +54,8 @@ const PAPER_LABELS: Record<PaperSizeId, string> = {
 const STEPS = [
   { id: 1, label: "1. Questões" },
   { id: 2, label: "2. Notas & Cadeado" },
-  { id: 3, label: "3. Cabeçalho & Layout" },
-  { id: 4, label: "4. Preview & PDF" },
+  { id: 3, label: "3. Cabeçalho & Diagramação" },
+  { id: 4, label: "4. Visualizar e Baixar PDF" },
 ] as const;
 
 export default function ExamBuilderPage() {
@@ -311,7 +311,7 @@ export default function ExamBuilderPage() {
     if (!current) return;
     setGenerating(true);
     setGenError("");
-    setGenStatus("Acordando motor PDF e compilando...");
+    setGenStatus("Preparando visualização da prova...");
     try {
       await persistExam(current, true);
       const res = await fetch(`/api/exams/${current.id}/generate`, {
@@ -336,7 +336,7 @@ export default function ExamBuilderPage() {
       };
       if (!res.ok) {
         setGenStatus("");
-        setGenError(data.error || "Erro ao comunicar com o Exam Engine.");
+        setGenError(data.error || "Não foi possível gerar a prova agora. Tente novamente.");
         return;
       }
       if (action === "preview") {
@@ -350,7 +350,7 @@ export default function ExamBuilderPage() {
         setPreviewPageIdx(0);
         setTotalPagesCount(data.pageCount ?? nextPages.length);
         setGenStatus(
-          `Preview atualizado (${data.pageCount ?? nextPages.length} página(s), ${data.compileMs ?? 0}ms).`,
+          `Pré-visualização atualizada (${data.pageCount ?? nextPages.length} página(s)).`,
         );
       } else if (action === "compile" && data.pdfBase64) {
         const bytes = Uint8Array.from(atob(data.pdfBase64), (c) => c.charCodeAt(0));
@@ -363,7 +363,7 @@ export default function ExamBuilderPage() {
         URL.revokeObjectURL(url);
         setGenStatus("");
         setStatusMsg(
-          `PDF gerado (${data.pageCount} pág., ${data.compileMs}ms) — Lote ${data.job?.publicJobCode}.`,
+          `PDF gerado com sucesso (${data.pageCount} página(s)) — Código da Prova: ${data.job?.publicJobCode}.`,
         );
       }
     } finally {
@@ -766,7 +766,7 @@ export default function ExamBuilderPage() {
                 <span className="text-xs font-bold text-slate-700">Cabeçalho em Formato de Imagem</span>
                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
                   <ImagePlus className="w-3.5 h-3.5" />
-                  {exam.headerConfig.customHeaderBase64 ? "Substituir Imagem" : "Enviar Imagem (<= 350 KB)"}
+                  {exam.headerConfig.customHeaderBase64 ? "Substituir Imagem" : "Enviar Imagem do Cabeçalho"}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/svg+xml"
@@ -784,7 +784,7 @@ export default function ExamBuilderPage() {
                   />
                   <div className="flex items-center justify-between text-xs text-slate-500">
                     <span>
-                      {headerSizeKb ? `Comprimida: ${headerSizeKb} KB` : "Imagem carregada"}
+                      {headerSizeKb ? "Imagem pronta para impressão" : "Imagem carregada"}
                     </span>
                     <button
                       type="button"
@@ -954,10 +954,17 @@ export default function ExamBuilderPage() {
             </div>
 
             <div className="grid grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-              {(["top", "right", "bottom", "left"] as const).map((side) => (
+              {(
+                [
+                  { side: "top", label: "Superior" },
+                  { side: "right", label: "Direita" },
+                  { side: "bottom", label: "Inferior" },
+                  { side: "left", label: "Esquerda" },
+                ] as const
+              ).map(({ side, label }) => (
                 <div key={side}>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1 capitalize">
-                    Margem {side}
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Margem {label}
                   </label>
                   <input
                     type="number"
@@ -982,7 +989,7 @@ export default function ExamBuilderPage() {
             <div className="grid sm:grid-cols-2 gap-3 items-end">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Posição do Gabarito OMR
+                  Posição do Cartão-Resposta
                 </label>
                 <select
                   value={exam.layoutConfig.answerSheetPosition}
@@ -1024,7 +1031,7 @@ export default function ExamBuilderPage() {
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
               >
-                Avançar para Preview & PDF
+                Avançar para Visualização e PDF
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -1032,11 +1039,11 @@ export default function ExamBuilderPage() {
         </div>
       ) : null}
 
-      {/* Etapa 4: Preview & PDF */}
+      {/* Etapa 4: Visualizar e Baixar PDF */}
       {activeStep === 4 ? (
         <div className="grid lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 space-y-4 h-fit">
-            <h3 className="text-sm font-bold text-slate-800">Lote de Impressão & Embaralhamento</h3>
+            <h3 className="text-sm font-bold text-slate-800">Impressão e Embaralhamento</h3>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Turma Nominal ou Cópias Avulsas
@@ -1058,7 +1065,7 @@ export default function ExamBuilderPage() {
             {!classId ? (
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Qtd. Variações
+                  Quantidade de Modelos
                 </label>
                 <input
                   type="number"
@@ -1105,7 +1112,7 @@ export default function ExamBuilderPage() {
                 onClick={() => setActiveStep(3)}
                 className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold"
               >
-                ← Layout
+                ← Diagramação
               </button>
               <button
                 type="button"
@@ -1114,7 +1121,7 @@ export default function ExamBuilderPage() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50"
               >
                 <Eye className="w-4 h-4" />
-                Atualizar Preview
+                Atualizar Pré-visualização
               </button>
               <button
                 type="button"
@@ -1123,7 +1130,7 @@ export default function ExamBuilderPage() {
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
-                {generating ? "Gerando PDF..." : "Compilar e Baixar PDF"}
+                {generating ? "Gerando PDF..." : "Baixar PDF da Prova"}
               </button>
             </div>
           </div>
@@ -1155,7 +1162,7 @@ export default function ExamBuilderPage() {
                 </div>
                 <img
                   src={previewPages[previewPageIdx]}
-                  alt={`Preview página ${previewPageIdx + 1}`}
+                  alt={`Pré-visualização página ${previewPageIdx + 1}`}
                   className="max-h-[600px] w-auto rounded shadow-md border border-slate-300 bg-white"
                 />
                 {previewPages.length > 1 ? (
@@ -1180,8 +1187,8 @@ export default function ExamBuilderPage() {
             ) : (
               <p className="text-xs text-slate-500 text-center max-w-xs">
                 {generating
-                  ? "Acordando motor PDF e renderizando preview..."
-                  : "Clique em Atualizar Preview para visualizar o layout escolhido."}
+                  ? "Preparando a visualização da prova..."
+                  : "Clique em Atualizar Pré-visualização para ver como a prova ficará impressa."}
               </p>
             )}
           </div>

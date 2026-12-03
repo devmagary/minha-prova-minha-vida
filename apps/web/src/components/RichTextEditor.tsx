@@ -86,7 +86,7 @@ export function RichTextEditor({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !editor) return;
-    setImageStatus("Comprimindo imagem...");
+    setImageStatus("Preparando imagem...");
     try {
       const compressed = await compressImageUnderLimit(file);
       editor
@@ -95,7 +95,7 @@ export function RichTextEditor({
         .setImage({ src: compressed.dataUri })
         .updateAttributes("image", { width: imageWidthPt })
         .run();
-      setImageStatus(`Imagem inserida (${compressed.sizeKb} KB).`);
+      setImageStatus("Imagem adicionada com sucesso.");
     } catch (err) {
       setImageStatus(err instanceof Error ? err.message : "Erro ao processar imagem.");
     }
@@ -149,7 +149,7 @@ export function RichTextEditor({
               type="text"
               value={latexDraft}
               onChange={(e) => setLatexDraft(e.target.value)}
-              placeholder="Fórmula LaTeX"
+              placeholder="Digite a fórmula"
               className="text-xs border border-slate-300 rounded px-2 py-1 w-36 font-mono bg-white"
             />
             <button
@@ -158,7 +158,7 @@ export function RichTextEditor({
               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-xs font-medium text-slate-800"
             >
               <Sigma className="w-3.5 h-3.5" />
-              Inserir LaTeX
+              Inserir Fórmula
             </button>
           </div>
 
@@ -201,7 +201,7 @@ export function RichTextEditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-200/70">
-          <span className="text-[11px] font-semibold text-slate-500 mr-1">Atalhos LaTeX:</span>
+          <span className="text-[11px] font-semibold text-slate-500 mr-1">Fórmulas Matemáticas:</span>
           {LATEX_SHORTCUTS.map((sc) => (
             <button
               key={sc.label}

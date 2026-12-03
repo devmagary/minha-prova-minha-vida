@@ -183,7 +183,7 @@ export default function StudentResultPortalPage() {
             {"scanImageUrl" in result && result.scanImageUrl ? (
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-                  Cartão-Resposta Auditado
+                  Cartão-Resposta Corrigido
                 </h3>
                 <img
                   src={result.scanImageUrl}

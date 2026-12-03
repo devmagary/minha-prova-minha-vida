@@ -68,7 +68,7 @@ export default function JobDetailPage() {
       });
       const data = (await res.json()) as { error?: string; submission?: GradingSubmissionDTO };
       if (!res.ok) {
-        setMessage(data.error || "Falha ao corrigir imagem OMR.");
+        setMessage(data.error || "Não foi possível ler o cartão-resposta. Tente tirar uma foto mais nítida.");
         return;
       }
       setMessage(
@@ -101,7 +101,7 @@ export default function JobDetailPage() {
 
   if (!job) {
     return (
-      <TeacherShell title="Detalhes do Lote">
+      <TeacherShell title="Correção da Prova">
         <div className="text-sm text-slate-500">Carregando correções...</div>
       </TeacherShell>
     );
@@ -110,7 +110,7 @@ export default function JobDetailPage() {
   return (
     <TeacherShell
       title={`${job.publicJobCode} — ${job.title}`}
-      subtitle={`${variations.length} variações emitidas · ${submissions.length} corrigidas`}
+      subtitle={`${variations.length} ${variations.length === 1 ? "modelo emitido" : "modelos emitidos"} · ${submissions.length} ${submissions.length === 1 ? "corrigida" : "corrigidas"}`}
       actions={
         <>
           <a
@@ -118,14 +118,14 @@ export default function JobDetailPage() {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100"
           >
             <Download className="w-4 h-4" />
-            CSV
+            Planilha CSV
           </a>
           <a
             href={`/api/jobs/${job.id}/export?format=xlsx`}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
-            XLSX
+            Planilha Excel
           </a>
         </>
       }
@@ -173,15 +173,15 @@ export default function JobDetailPage() {
 
         <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between">
           <div>
-            <h3 className="text-sm font-bold text-slate-800 mb-1">Enviar Foto do Cartão OMR</h3>
+            <h3 className="text-sm font-bold text-slate-800 mb-1">Enviar Foto do Cartão-Resposta</h3>
             <p className="text-xs text-slate-500">
-              Lê automaticamente o QR Code HMAC e corrige as bolhas via OpenCV no Exam Engine.
+              Lê automaticamente o código da folha e corrige as marcações do cartão-resposta.
             </p>
           </div>
           <div className="mt-4">
             <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
               <Upload className="w-4 h-4" />
-              {uploading ? "Corrigindo imagem OMR..." : "Enviar Foto / Scan OMR"}
+              {uploading ? "Corrigindo cartão-resposta..." : "Enviar Foto do Cartão-Resposta"}
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -202,7 +202,7 @@ export default function JobDetailPage() {
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-          PINs Aleatórios por Variação ({variations.length})
+          Códigos Individuais dos Alunos ({variations.length})
         </h3>
         <div className="flex flex-wrap gap-2">
           {variations.map((v) => (
@@ -228,14 +228,14 @@ export default function JobDetailPage() {
               <th className="text-right px-4 py-3">Objetiva</th>
               <th className="text-right px-4 py-3">Discursiva</th>
               <th className="text-right px-4 py-3">Nota Final</th>
-              <th className="text-center px-4 py-3">Auditoria OMR</th>
+              <th className="text-center px-4 py-3">Conferir Folha</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {submissions.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                  Nenhuma prova corrigida neste lote ainda. Use o botão acima ou o App Mobile.
+                  Nenhuma folha corrigida ainda. Envie uma foto acima ou use o aplicativo no celular.
                 </td>
               </tr>
             ) : (
@@ -297,12 +297,12 @@ export default function JobDetailPage() {
         <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl p-4 max-w-2xl w-full space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold">Espelho OMR Auditável</h4>
+              <h4 className="text-sm font-bold">Conferência das Marcações</h4>
               <button type="button" onClick={() => setAuditImage(null)} className="p-1 rounded hover:bg-slate-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <img src={auditImage} alt="Espelho OMR" className="w-full h-auto rounded border border-slate-200" />
+            <img src={auditImage} alt="Conferência das marcações" className="w-full h-auto rounded border border-slate-200" />
           </div>
         </div>
       ) : null}

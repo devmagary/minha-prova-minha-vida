@@ -91,7 +91,7 @@ export default function LoginPage() {
     setInfo("");
     if (!supabaseConfigured) {
       setInfo(
-        "Login com Google ativa automaticamente quando NEXT_PUBLIC_SUPABASE_URL e NEXT_PUBLIC_SUPABASE_ANON_KEY estão configurados. No modo local, use Entrar ou Criar Conta acima.",
+        "O login com Google não está disponível neste ambiente. Use seu e-mail e senha acima.",
       );
       return;
     }
@@ -180,11 +180,7 @@ export default function LoginPage() {
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
-              {tab === "reset"
-                ? supabaseConfigured
-                  ? "Nova senha (opcional)"
-                  : "Nova senha (modo local, mín. 6 caracteres)"
-                : "Senha"}
+              {tab === "reset" ? "Nova senha" : "Senha"}
             </label>
             <input
               type="password"
@@ -196,7 +192,7 @@ export default function LoginPage() {
                 tab === "register"
                   ? "Mínimo 6 caracteres"
                   : tab === "reset"
-                    ? "Informe a nova senha no modo local"
+                    ? "Digite sua nova senha (mín. 6 caracteres)"
                     : "Sua senha"
               }
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"

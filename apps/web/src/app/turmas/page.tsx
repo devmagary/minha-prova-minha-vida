@@ -260,7 +260,7 @@ export default function TurmasPage() {
   return (
     <TeacherShell
       title="Turmas e Alunos"
-      subtitle="Cadastre turmas e importe listas CSV/XLSX para gerar provas nominais ou vincular avulsas."
+      subtitle="Cadastre suas turmas e importe listas de alunos (Excel ou CSV) para gerar provas com nome ou identificar depois."
     >
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="space-y-4">
@@ -397,7 +397,7 @@ export default function TurmasPage() {
                     </button>
                     <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
-                      Importar CSV / XLSX
+                      Importar Planilha (Excel / CSV)
                       <input
                         type="file"
                         accept=".csv,.xlsx,.xls"
@@ -444,7 +444,7 @@ export default function TurmasPage() {
                                 }
                               >
                                 {row.status === "duplicado_lote"
-                                  ? "Duplicado no lote (ignorado)"
+                                  ? "Duplicado na lista (ignorado)"
                                   : row.status === "atualiza"
                                     ? "Atualiza existente"
                                     : "Novo"}

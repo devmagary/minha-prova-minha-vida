@@ -46,7 +46,7 @@ export function TeacherShell({
       <aside className="w-full md:w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800">
           <div className="text-xs uppercase tracking-widest text-indigo-400 font-semibold">
-            Uso Particular
+            Painel do Professor
           </div>
           <h1 className="text-lg font-bold tracking-tight mt-0.5">
             Minha Prova Minha Vida

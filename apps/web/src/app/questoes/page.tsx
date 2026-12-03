@@ -188,7 +188,7 @@ export default function QuestoesPage() {
   return (
     <TeacherShell
       title="Banco Privado de Questões"
-      subtitle="Múltipla Escolha (2–8), Verdadeiro/Falso (1–8) e Discursiva com LaTeX e imagens redimensionáveis."
+      subtitle="Cadastre questões de Múltipla Escolha, Verdadeiro/Falso e Discursivas com fórmulas matemáticas e imagens."
       actions={
         <button
           type="button"
@@ -451,7 +451,7 @@ export default function QuestoesPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Enunciado (TipTap + $LaTeX$ + Imagens)
+                  Enunciado da Questão (texto, fórmulas e imagens)
                 </label>
                 <RichTextEditor
                   key={editingId || "new"}
@@ -464,7 +464,7 @@ export default function QuestoesPage() {
                 />
                 {stemText ? (
                   <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                    <span className="font-semibold text-slate-500 mr-2">Preview KaTeX:</span>
+                    <span className="font-semibold text-slate-500 mr-2">Pré-visualização:</span>
                     <MathPreview text={stemText} />
                   </div>
                 ) : null}

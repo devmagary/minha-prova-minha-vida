@@ -71,7 +71,7 @@ export default function AvaliacoesPage() {
   }
 
   async function handleDeleteExam(id: string, examTitle: string) {
-    if (!confirm(`Excluir a avaliação "${examTitle}"? Lotes já impressos/corrigidos serão preservados.`)) {
+    if (!confirm(`Excluir a prova "${examTitle}"? Provas já impressas e notas registradas serão mantidas.`)) {
       return;
     }
     const res = await fetch(`/api/exams/${id}`, { method: "DELETE" });
@@ -83,7 +83,7 @@ export default function AvaliacoesPage() {
   return (
     <TeacherShell
       title="Avaliações"
-      subtitle="Monte avaliações com Nota Alvo + Cadeado, embaralhamento determinístico e 5 modos de impressão PDF."
+      subtitle="Monte suas provas com controle automático de notas, embaralhamento e 5 modos de impressão em PDF."
     >
       <form
         onSubmit={handleCreate}
@@ -104,7 +104,7 @@ export default function AvaliacoesPage() {
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-600 mb-1">
-            Preset Inicial de Diagramação
+            Modo de Impressão Inicial
           </label>
           <select
             value={preset}
@@ -189,8 +189,8 @@ export default function AvaliacoesPage() {
                         Grupo
                       </span>
                     ) : null}
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                      {exam.layoutConfig.preset}
+                    <span className="text-xs font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {LAYOUT_PRESETS[exam.layoutConfig.preset]?.label || exam.layoutConfig.preset}
                     </span>
                   </div>
                 </div>

@@ -28,13 +28,13 @@ export default function CorrecoesPage() {
   return (
     <TeacherShell
       title="Correções e Liberação de Resultados"
-      subtitle="Envie fotos OMR, vincule cartões avulsos, lance notas discursivas, exporte CSV/XLSX e libere o portal."
+      subtitle="Envie fotos de cartões-resposta, identifique alunos, lance notas discursivas, baixe planilhas e libere notas."
     >
       {loading ? (
-        <div className="text-sm text-slate-500">Carregando lotes gerados...</div>
+        <div className="text-sm text-slate-500">Carregando provas aplicadas...</div>
       ) : jobs.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          Nenhum lote impresso ainda. Gere uma prova em Avaliações ou um cartão em Só Gabarito.
+          Nenhuma prova impressa ainda. Gere uma prova em Avaliações ou cartões em Só Gabarito.
         </div>
       ) : (
         <div className="grid gap-3">
@@ -56,7 +56,9 @@ export default function CorrecoesPage() {
                       <h3 className="font-bold text-slate-900">{job.title}</h3>
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
-                      {job.totalVariations} variação(ões) · {job.submissionCount} folha(s) corrigida(s) ·{" "}
+                      {job.totalVariations}{" "}
+                      {job.totalVariations === 1 ? "modelo" : "modelos"} · {job.submissionCount}{" "}
+                      {job.submissionCount === 1 ? "folha corrigida" : "folhas corrigidas"} ·{" "}
                       {job.isAnswerSheetOnly ? "Só Gabarito" : "Prova Completa"}
                     </p>
                   </div>
