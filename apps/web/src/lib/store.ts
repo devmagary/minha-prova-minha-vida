@@ -23,6 +23,7 @@ interface LocalDatabaseState {
   printJobs: PrintJobDTO[];
   printVariations: PrintVariationDTO[];
   submissions: GradingSubmissionDTO[];
+  quotas?: Record<string, { pdfCount: number; omrCount: number }>;
 }
 
 const DATA_DIR = path.join(process.cwd(), ".local-storage");
@@ -1211,4 +1212,229 @@ export async function lookupVariationForStudentPortal(variationCode: string): Pr
   const effStudentId = submission?.studentId || variation.studentId;
   const student = effStudentId ? state.students.find((s) => s.id === effStudentId) ?? null : null;
   return { job, variation, submission, student };
+}
+
+export async function deleteExam(id: string): Promise<boolean> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const res = await pool.query(`DELETE FROM public.exams WHERE id=$1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+  const state = readLocalState();
+  const prevLen = state.exams.length;
+  state.exams = state.exams.filter((e) => e.id !== id);
+  // Preserva lotes ja gerados desvinculando apenas examId
+  state.printJobs = state.printJobs.map((pj) =>
+    pj.examId === id ? { ...pj, examId: null } : pj,
+  );
+  writeLocalState(state);
+  return state.exams.length < prevLen;
+}
+
+export async function updateClass(
+  id: string,
+  patch: { name?: string; period?: string; institution?: string },
+): Promise<ClassDTO | null> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `UPDATE public.classes
+       SET name = coalesce($2, name),
+           period = coalesce($3, period),
+           institution = coalesce($4, institution),
+           updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [id, patch.name ?? null, patch.period ?? null, patch.institution ?? null],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      ownerEmail: r.owner_email,
+      name: r.name,
+      period: r.period,
+      institution: r.institution,
+      createdAt: new Date(r.created_at).toISOString(),
+      updatedAt: new Date(r.updated_at).toISOString(),
+    };
+  }
+
+  const state = readLocalState();
+  const idx = state.classes.findIndex((c) => c.id === id);
+  if (idx < 0) return null;
+  const cur = state.classes[idx]!;
+  const updated: ClassDTO = {
+    ...cur,
+    name: patch.name !== undefined ? patch.name : cur.name,
+    period: patch.period !== undefined ? patch.period : cur.period,
+    institution: patch.institution !== undefined ? patch.institution : cur.institution,
+    updatedAt: new Date().toISOString(),
+  };
+  state.classes[idx] = updated;
+  writeLocalState(state);
+  return updated;
+}
+
+export async function deleteClass(id: string): Promise<boolean> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const res = await pool.query(`DELETE FROM public.classes WHERE id=$1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+  const state = readLocalState();
+  const prevLen = state.classes.length;
+  state.classes = state.classes.filter((c) => c.id !== id);
+  state.students = state.students.filter((s) => s.classId !== id);
+  writeLocalState(state);
+  return state.classes.length < prevLen;
+}
+
+export async function updateStudent(
+  classId: string,
+  studentId: string,
+  patch: { enrollmentCode?: string; fullName?: string; lookupPin?: string | null },
+): Promise<StudentDTO | null> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `UPDATE public.students
+       SET enrollment_code = coalesce($3, enrollment_code),
+           full_name = coalesce($4, full_name),
+           lookup_pin = CASE WHEN $5::boolean THEN $6 ELSE lookup_pin END
+       WHERE class_id = $1 AND id = $2 RETURNING *`,
+      [
+        classId,
+        studentId,
+        patch.enrollmentCode?.trim() || null,
+        patch.fullName?.trim() || null,
+        patch.lookupPin !== undefined,
+        patch.lookupPin ?? null,
+      ],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      classId: r.class_id,
+      enrollmentCode: r.enrollment_code,
+      fullName: r.full_name,
+      lookupPin: r.lookup_pin,
+      archived: r.archived,
+      createdAt: new Date(r.created_at).toISOString(),
+    };
+  }
+
+  const state = readLocalState();
+  const idx = state.students.findIndex((s) => s.classId === classId && s.id === studentId);
+  if (idx < 0) return null;
+  const cur = state.students[idx]!;
+  const nextCode = patch.enrollmentCode?.trim() || cur.enrollmentCode;
+  const duplicate = state.students.some(
+    (s) =>
+      s.classId === classId &&
+      s.id !== studentId &&
+      !s.archived &&
+      s.enrollmentCode.toLowerCase() === nextCode.toLowerCase(),
+  );
+  if (duplicate) {
+    throw new Error(`Matrícula '${nextCode}' já cadastrada nesta turma.`);
+  }
+  const updated: StudentDTO = {
+    ...cur,
+    enrollmentCode: nextCode,
+    fullName: patch.fullName?.trim() || cur.fullName,
+    lookupPin: patch.lookupPin !== undefined ? patch.lookupPin : cur.lookupPin,
+  };
+  state.students[idx] = updated;
+  writeLocalState(state);
+  return updated;
+}
+
+export async function deleteOrArchiveStudent(
+  classId: string,
+  studentId: string,
+): Promise<{ mode: "deleted" | "archived" } | null> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows: refRows } = await pool.query(
+      `SELECT exists(
+         SELECT 1 FROM public.grading_submissions WHERE student_id=$1
+         UNION ALL
+         SELECT 1 FROM public.print_variations WHERE student_id=$1
+       ) AS has_refs`,
+      [studentId],
+    );
+    if (refRows[0]?.has_refs) {
+      await pool.query(`UPDATE public.students SET archived = true WHERE class_id=$1 AND id=$2`, [
+        classId,
+        studentId,
+      ]);
+      return { mode: "archived" };
+    }
+    const res = await pool.query(`DELETE FROM public.students WHERE class_id=$1 AND id=$2`, [
+      classId,
+      studentId,
+    ]);
+    return (res.rowCount ?? 0) > 0 ? { mode: "deleted" } : null;
+  }
+
+  const state = readLocalState();
+  const idx = state.students.findIndex((s) => s.classId === classId && s.id === studentId);
+  if (idx < 0) return null;
+  const hasRefs =
+    state.submissions.some((sub) => sub.studentId === studentId) ||
+    state.printVariations.some((v) => v.studentId === studentId);
+  if (hasRefs) {
+    state.students[idx] = { ...state.students[idx]!, archived: true };
+    writeLocalState(state);
+    return { mode: "archived" };
+  }
+  state.students = state.students.filter((s) => s.id !== studentId);
+  writeLocalState(state);
+  return { mode: "deleted" };
+}
+
+export async function checkAndIncrementQuota(params: {
+  ownerEmail: string;
+  kind: "pdf" | "omr";
+  hourlyLimit: number;
+  dailyLimit: number;
+}): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; message: string }> {
+  const now = new Date();
+  const hourKey = `${params.ownerEmail.toLowerCase()}:h:${now.toISOString().slice(0, 13)}`;
+  const dayKey = `${params.ownerEmail.toLowerCase()}:d:${now.toISOString().slice(0, 10)}`;
+
+  const state = readLocalState();
+  const quotas = state.quotas ?? {};
+  const hEntry = quotas[hourKey] ?? { pdfCount: 0, omrCount: 0 };
+  const dEntry = quotas[dayKey] ?? { pdfCount: 0, omrCount: 0 };
+
+  const currentHour = params.kind === "pdf" ? hEntry.pdfCount : hEntry.omrCount;
+  const currentDay = params.kind === "pdf" ? dEntry.pdfCount : dEntry.omrCount;
+
+  if (currentHour >= params.hourlyLimit) {
+    return {
+      allowed: false,
+      retryAfterSeconds: 3600,
+      message: `Limite gratuito por hora atingido (${params.hourlyLimit} operações/${params.kind.toUpperCase()}). Aguarde a próxima janela horária.`,
+    };
+  }
+  if (currentDay >= params.dailyLimit) {
+    return {
+      allowed: false,
+      retryAfterSeconds: 86400,
+      message: `Limite diário gratuito atingido (${params.dailyLimit} operações/${params.kind.toUpperCase()}).`,
+    };
+  }
+
+  if (params.kind === "pdf") {
+    quotas[hourKey] = { ...hEntry, pdfCount: hEntry.pdfCount + 1 };
+    quotas[dayKey] = { ...dEntry, pdfCount: dEntry.pdfCount + 1 };
+  } else {
+    quotas[hourKey] = { ...hEntry, omrCount: hEntry.omrCount + 1 };
+    quotas[dayKey] = { ...dEntry, omrCount: dEntry.omrCount + 1 };
+  }
+  state.quotas = quotas;
+  writeLocalState(state);
+  return { allowed: true };
 }

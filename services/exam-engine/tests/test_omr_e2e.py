@@ -55,6 +55,8 @@ def _build_signed_omr_request() -> tuple[ExamCompileRequest, str]:
         totalScore=10.0,
         tfScoringMode="proportional",
         resultPortalUrl="https://minhaprova.app/resultado",
+        watermarkMode="hourly_educational",
+        watermarkLabel="USO EDUCACIONAL GRATUITO - 2026-12-03 04h",
         header=HeaderConfig(
             institution="Instituto Teste OMR",
             discipline="Matematica",

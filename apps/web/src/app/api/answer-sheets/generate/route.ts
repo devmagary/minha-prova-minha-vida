@@ -10,6 +10,7 @@ import {
 } from "@mpmv/core";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { callEngineAnswerSheetsPdf } from "@/lib/engine";
+import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
 import type { HeaderConfig, PrintJobDTO, PrintVariationDTO } from "@/lib/types";
 
@@ -43,6 +44,15 @@ export async function POST(req: NextRequest) {
     if (!body.questions || body.questions.length === 0) {
       return NextResponse.json({ error: "Defina pelo menos 1 questão no cartão-resposta." }, { status: 400 });
     }
+
+    const quota = await enforceFreeTierQuota(user.email, "pdf");
+    if (!quota.allowed) {
+      return NextResponse.json(
+        { error: quota.message },
+        { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } },
+      );
+    }
+    const watermark = resolveWatermarkForTeacher(user.email);
 
     const jobId = crypto.randomUUID();
     const jobCode = `SG-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -134,6 +144,8 @@ export async function POST(req: NextRequest) {
         nItems: q.nItems,
       })),
       variations: engineVariations,
+      watermarkMode: watermark.watermarkMode,
+      watermarkLabel: watermark.watermarkLabel,
     });
 
     const job: PrintJobDTO = {

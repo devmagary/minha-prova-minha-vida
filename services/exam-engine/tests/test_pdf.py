@@ -194,3 +194,29 @@ def test_matrix_latex_and_answer_sheets_ultra_compact_with_custom_header():
     pdf_bytes, pages = compile_answer_sheets_only_pdf(as_req)
     assert pages == 1
     assert pdf_bytes[:4] == b"%PDF"
+
+
+def test_per_variation_page_numbering_watermark_and_multipage_preview():
+    req = _make_request(preset="standard_1col", duplex=True, variations_count=2)
+    req_wm = req.model_copy(
+        update={
+            "pageNumberingPerVariation": True,
+            "watermarkMode": "hourly_educational",
+            "watermarkLabel": "USO EDUCACIONAL GRATUITO - 2026-12-03 04h",
+        }
+    )
+    pdf_bytes, pages = compile_exam_pdf(req_wm)
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    assert pages == len(reader.pages)
+    assert pages >= 2
+    # Cada variacao reinicia contagem em "Página 1 de ..."
+    first_page_txt = reader.pages[0].extract_text() or ""
+    assert "Página 1 de" in first_page_txt
+
+    client = TestClient(app)
+    resp = client.post("/v1/pdf/preview?output=json&maxPages=6", json=req_wm.model_dump())
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["pageCount"] >= 1
+    assert body["renderedPages"] == len(body["pages"])
+    assert body["pages"][0].startswith("data:image/png;base64,")

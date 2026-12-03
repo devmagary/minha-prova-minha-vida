@@ -75,7 +75,9 @@ export default function ExamBuilderPage() {
   const [variationCount, setVariationCount] = useState(4);
   const [randomizationMode, setRandomizationMode] =
     useState<RandomizationMode>("questions_and_items");
-  const [previewPng, setPreviewPng] = useState<string | null>(null);
+  const [previewPages, setPreviewPages] = useState<string[]>([]);
+  const [previewPageIdx, setPreviewPageIdx] = useState(0);
+  const [totalPagesCount, setTotalPagesCount] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [genStatus, setGenStatus] = useState("");
   const [genError, setGenError] = useState("");
@@ -288,8 +290,10 @@ export default function ExamBuilderPage() {
       });
       const data = (await res.json()) as {
         base64Png?: string;
+        pages?: string[];
         pdfBase64?: string;
         pageCount?: number;
+        renderedPages?: number;
         compileMs?: number;
         job?: { id: string; publicJobCode: string };
         error?: string;
@@ -299,9 +303,19 @@ export default function ExamBuilderPage() {
         setGenError(data.error || "Erro ao comunicar com o Exam Engine.");
         return;
       }
-      if (action === "preview" && data.base64Png) {
-        setPreviewPng(data.base64Png);
-        setGenStatus(`Preview atualizado (${data.pageCount ?? 1} página(s), ${data.compileMs ?? 0}ms).`);
+      if (action === "preview") {
+        const nextPages =
+          Array.isArray(data.pages) && data.pages.length > 0
+            ? data.pages
+            : data.base64Png
+              ? [data.base64Png]
+              : [];
+        setPreviewPages(nextPages);
+        setPreviewPageIdx(0);
+        setTotalPagesCount(data.pageCount ?? nextPages.length);
+        setGenStatus(
+          `Preview atualizado (${data.pageCount ?? nextPages.length} página(s), ${data.compileMs ?? 0}ms).`,
+        );
       } else if (action === "compile" && data.pdfBase64) {
         const bytes = Uint8Array.from(atob(data.pdfBase64), (c) => c.charCodeAt(0));
         const blob = new Blob([bytes], { type: "application/pdf" });
@@ -380,7 +394,7 @@ export default function ExamBuilderPage() {
               type="button"
               onClick={() => {
                 setActiveStep(st.id);
-                if (st.id === 4 && exam.items.length > 0 && !previewPng) {
+                if (st.id === 4 && exam.items.length > 0 && previewPages.length === 0) {
                   void handleGenerate("preview");
                 }
               }}
@@ -1018,13 +1032,55 @@ export default function ExamBuilderPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[500px]">
-            {previewPng ? (
-              <img
-                src={previewPng}
-                alt="Preview da prova"
-                className="max-h-[640px] w-auto rounded shadow-md border border-slate-300 bg-white"
-              />
+          <div className="lg:col-span-7 bg-slate-100 rounded-xl border border-slate-200 p-4 flex flex-col items-center justify-center min-h-[500px] gap-3">
+            {previewPages.length > 0 ? (
+              <>
+                <div className="w-full flex items-center justify-between text-xs text-slate-700 bg-white px-3 py-2 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    disabled={previewPageIdx <= 0}
+                    onClick={() => setPreviewPageIdx((i) => Math.max(0, i - 1))}
+                    className="px-2.5 py-1 rounded border border-slate-300 disabled:opacity-40 font-semibold"
+                  >
+                    ← Anterior
+                  </button>
+                  <span className="font-semibold">
+                    Página {previewPageIdx + 1} de {previewPages.length}
+                    {totalPagesCount > previewPages.length ? ` (total ${totalPagesCount})` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={previewPageIdx >= previewPages.length - 1}
+                    onClick={() => setPreviewPageIdx((i) => Math.min(previewPages.length - 1, i + 1))}
+                    className="px-2.5 py-1 rounded border border-slate-300 disabled:opacity-40 font-semibold"
+                  >
+                    Próxima →
+                  </button>
+                </div>
+                <img
+                  src={previewPages[previewPageIdx]}
+                  alt={`Preview página ${previewPageIdx + 1}`}
+                  className="max-h-[600px] w-auto rounded shadow-md border border-slate-300 bg-white"
+                />
+                {previewPages.length > 1 ? (
+                  <div className="flex flex-wrap gap-2 justify-center">
+                    {previewPages.map((pgSrc, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setPreviewPageIdx(idx)}
+                        className={`p-1 rounded border ${
+                          idx === previewPageIdx
+                            ? "border-indigo-600 ring-2 ring-indigo-300 bg-white"
+                            : "border-slate-300 bg-white opacity-70 hover:opacity-100"
+                        }`}
+                      >
+                        <img src={pgSrc} alt={`Miniatura ${idx + 1}`} className="h-14 w-auto" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </>
             ) : (
               <p className="text-xs text-slate-500 text-center max-w-xs">
                 {generating

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FileText, Plus, ArrowRight } from "lucide-react";
+import { FileText, Plus, ArrowRight, Trash2 } from "lucide-react";
 import { LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import type { ExamDTO } from "@/lib/types";
@@ -43,6 +43,16 @@ export default function AvaliacoesPage() {
       }
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleDeleteExam(id: string, examTitle: string) {
+    if (!confirm(`Excluir a avaliação "${examTitle}"? Lotes já impressos/corrigidos serão preservados.`)) {
+      return;
+    }
+    const res = await fetch(`/api/exams/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      await loadExams();
     }
   }
 
@@ -98,17 +108,16 @@ export default function AvaliacoesPage() {
         {exams.map((exam) => {
           const totalSum = exam.items.reduce((acc, it) => acc + Number(it.points), 0);
           return (
-            <Link
+            <div
               key={exam.id}
-              href={`/avaliacoes/${exam.id}`}
               className="bg-white rounded-xl border border-slate-200 p-5 hover:border-indigo-400 transition-colors flex flex-col justify-between gap-3"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <Link href={`/avaliacoes/${exam.id}`} className="flex items-center gap-2 hover:underline">
                     <FileText className="w-5 h-5 text-indigo-600 shrink-0" />
                     <h3 className="font-bold text-slate-900">{exam.title}</h3>
-                  </div>
+                  </Link>
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                     {exam.layoutConfig.preset}
                   </span>
@@ -118,10 +127,23 @@ export default function AvaliacoesPage() {
                   {exam.targetTotalScore.toFixed(2)} pts · Papel: {exam.layoutConfig.paperSize.toUpperCase()}
                 </p>
               </div>
-              <div className="flex items-center justify-end text-xs font-semibold text-indigo-600">
-                Abrir Montador <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteExam(exam.id, exam.title)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:bg-red-50 px-2 py-1 rounded"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Excluir
+                </button>
+                <Link
+                  href={`/avaliacoes/${exam.id}`}
+                  className="inline-flex items-center text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  Abrir Montador <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                </Link>
               </div>
-            </Link>
+            </div>
           );
         })}
       </div>

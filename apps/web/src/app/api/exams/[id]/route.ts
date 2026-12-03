@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { distributeExamScores, ExamLayoutConfigSchema } from "@mpmv/core";
 import { getAuthenticatedTeacher } from "@/lib/auth";
-import { getExamById, updateExam } from "@/lib/store";
+import { deleteExam, getExamById, updateExam } from "@/lib/store";
 import type { ExamDTO } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -77,4 +77,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       { status: 400 },
     );
   }
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+  const user = await getAuthenticatedTeacher(req);
+  if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+
+  const ok = await deleteExam(params.id);
+  if (!ok) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
+  return NextResponse.json({ ok: true });
 }

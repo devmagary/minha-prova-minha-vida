@@ -1,11 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { callEngineOmrGrade } from "@/lib/engine";
+import { enforceFreeTierQuota } from "@/lib/quotas";
 import { getPrintJobDetails, upsertGradingSubmission } from "@/lib/store";
 
 export async function POST(req: NextRequest, { params }: { params: { jobId: string } }) {
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+
+  const quota = await enforceFreeTierQuota(user.email, "omr");
+  if (!quota.allowed) {
+    return NextResponse.json(
+      { error: quota.message },
+      { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } },
+    );
+  }
 
   try {
     const details = await getPrintJobDetails(params.jobId);

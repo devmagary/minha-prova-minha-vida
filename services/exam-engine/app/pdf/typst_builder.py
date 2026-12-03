@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import tempfile
+from datetime import datetime
 import typst
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from app.models import AnswerSheetOnlyRequest, ExamCompileRequest, HeaderConfig, LayoutConfig
 from app.pdf.omr_geometry import normalize_omr_questions, render_omr_block_svg
@@ -240,14 +242,24 @@ def _render_question_typst(q_dict: dict, layout: LayoutConfig, workdir: str) -> 
     return "\n".join(lines)
 
 
-def _page_preamble(layout: LayoutConfig) -> str:
+def _page_preamble(
+    layout: LayoutConfig,
+    watermark_mode: str = "none",
+    watermark_label: str | None = None,
+) -> str:
     paper = PAPER_MAP[layout.paperSize]
     font_tuple = FONT_MAP[layout.fontFamily]
     m = layout.marginsCm
+    wm_bg = ""
+    if watermark_mode != "none":
+        stamp = watermark_label or f"USO EDUCACIONAL GRATUITO · {datetime.now().strftime('%Y-%m-%d %Hh')}"
+        wm_escaped = escape_typst_text(stamp)
+        wm_bg = f"""
+  background: rotate(-32deg)[#text(size: 22pt, weight: "bold", fill: luma(224))[{wm_escaped}]],"""
     return f"""
 #set page(
   paper: "{paper}",
-  margin: (top: {m.top}cm, right: {m.right}cm, bottom: {m.bottom}cm, left: {m.left}cm),
+  margin: (top: {m.top}cm, right: {m.right}cm, bottom: {m.bottom}cm, left: {m.left}cm),{wm_bg}
   footer: context {{
     let p = counter(page).display()
     let tot = counter(page).final().first()
@@ -261,110 +273,141 @@ def _page_preamble(layout: LayoutConfig) -> str:
 """
 
 
-def compile_exam_pdf(req: ExamCompileRequest) -> tuple[bytes, int]:
-    """Compila todas as variacoes em um unico PDF usando Typst."""
+def _compile_blank_verso_page(layout: LayoutConfig, workdir: str) -> PdfReader:
+    paper = PAPER_MAP[layout.paperSize]
+    font_tuple = FONT_MAP[layout.fontFamily]
+    verso_typ = os.path.join(workdir, "blank_verso.typ")
+    with open(verso_typ, "w", encoding="utf-8") as vf:
+        vf.write(
+            f"""
+#set page(paper: "{paper}", footer: none, header: none)
+#set text(font: {font_tuple}, size: 8pt, fill: luma(160))
+#place(center + horizon)[— Verso em branco para impressão frente e verso —]
+"""
+        )
+    v_bytes = typst.compile(verso_typ)
+    return PdfReader(io.BytesIO(v_bytes))
+
+
+def _compile_single_variation(
+    req: ExamCompileRequest,
+    var,
+    v_idx: int,
+    workdir: str,
+) -> tuple[bytes, int]:
     layout = req.layout
     t = LABELS_I18N[layout.examLanguage]
+    doc_parts: list[str] = [_page_preamble(layout, req.watermarkMode, req.watermarkLabel)]
 
-    with tempfile.TemporaryDirectory(prefix="mpmv_pdf_") as workdir:
-        doc_parts: list[str] = [_page_preamble(layout)]
+    st_name = var.student.name if var.student else None
+    st_code = var.student.code if var.student else None
+    header_typst = _build_header_typst(
+        header=req.header,
+        exam_title=req.examTitle,
+        total_score=req.totalScore,
+        layout=layout,
+        student_name=st_name,
+        student_code=st_code,
+        workdir=workdir,
+        idx=v_idx,
+    )
 
-        for v_idx, var in enumerate(req.variations):
-            if v_idx > 0:
-                if layout.duplex:
-                    doc_parts.append('#pagebreak(to: "odd")')
-                else:
-                    doc_parts.append("#pagebreak()")
+    q_dicts = [q.model_dump() for q in var.questions]
+    obj_qs = normalize_omr_questions(q_dicts)
 
-            st_name = var.student.name if var.student else None
-            st_code = var.student.code if var.student else None
-            header_typst = _build_header_typst(
-                header=req.header,
-                exam_title=req.examTitle,
-                total_score=req.totalScore,
-                layout=layout,
-                student_name=st_name,
-                student_code=st_code,
-                workdir=workdir,
-                idx=v_idx,
-            )
+    qr_text = var.qrText or f"{req.resultPortalUrl}?code={var.variationCode}"
+    omr_svg, _ = render_omr_block_svg(
+        variation_code=var.variationCode,
+        qr_text=qr_text,
+        objective_questions=obj_qs,
+        instruction_text=t["omr_hint"],
+        student_label=st_name,
+    )
+    svg_name = f"omr_{v_idx}.svg"
+    with open(os.path.join(workdir, svg_name), "w", encoding="utf-8") as sf:
+        sf.write(omr_svg)
 
-            q_dicts = [q.model_dump() for q in var.questions]
-            obj_qs = normalize_omr_questions(q_dicts)
-
-            qr_text = var.qrText or f"{req.resultPortalUrl}?code={var.variationCode}"
-            omr_svg, _ = render_omr_block_svg(
-                variation_code=var.variationCode,
-                qr_text=qr_text,
-                objective_questions=obj_qs,
-                instruction_text=t["omr_hint"],
-                student_label=st_name,
-            )
-            svg_name = f"omr_{v_idx}.svg"
-            with open(os.path.join(workdir, svg_name), "w", encoding="utf-8") as sf:
-                sf.write(omr_svg)
-
-            omr_block_typst = f"""
+    omr_block_typst = f"""
 #block(breakable: false, width: 100%, above: 0.6em, below: 0.5em)[
   #align(center)[#image("{svg_name}", width: 100%)]
   #align(center)[#text(size: 7.5pt, fill: luma(90))[{t["check_at"]}: {escape_typst_text(req.resultPortalUrl)}?code={escape_typst_text(var.variationCode)}]]
 ]
 """
 
-            rendered_questions = "\n".join(_render_question_typst(qd, layout, workdir) for qd in q_dicts)
-            if layout.columns == 2:
-                questions_section = f"""
+    rendered_questions = "\n".join(_render_question_typst(qd, layout, workdir) for qd in q_dicts)
+    if layout.columns == 2:
+        questions_section = f"""
 #columns(2, gutter: {layout.columnGapCm}cm)[
   {rendered_questions}
 ]
 """
-            else:
-                questions_section = rendered_questions
+    else:
+        questions_section = rendered_questions
 
-            doc_parts.append(header_typst)
+    doc_parts.append(header_typst)
 
-            if layout.answerSheetPosition == "first_page":
-                if obj_qs:
-                    doc_parts.append(omr_block_typst)
-                doc_parts.append(questions_section)
-            elif layout.answerSheetPosition == "separate_sheet":
-                doc_parts.append(questions_section)
-                if obj_qs:
-                    doc_parts.append("#pagebreak()")
-                    doc_parts.append(
-                        f'#text(size: 1.05em)[*{escape_typst_text(req.examTitle)}* — {t["cut_here"]} ({escape_typst_text(var.variationCode)})]'
-                    )
-                    if st_name:
-                        doc_parts.append(f' \\\n*{t["student"]}:* {escape_typst_text(st_name)} ({escape_typst_text(st_code or "")})')
-                    doc_parts.append(omr_block_typst)
-            else:  # last_page
-                doc_parts.append(questions_section)
-                if obj_qs:
-                    doc_parts.append(omr_block_typst)
-
-        if layout.duplex:
-            # Garante pagina verso final quando a ultima variacao termina em pagina impar
+    if layout.answerSheetPosition == "first_page":
+        if obj_qs:
+            doc_parts.append(omr_block_typst)
+        doc_parts.append(questions_section)
+    elif layout.answerSheetPosition == "separate_sheet":
+        doc_parts.append(questions_section)
+        if obj_qs:
+            doc_parts.append("#pagebreak()")
             doc_parts.append(
-                """
-#context {
-  let curr = counter(page).get().first()
-  if calc.odd(curr) {
-    pagebreak()
-    place(center + horizon)[#text(size: 8pt, fill: luma(160))[— Verso em branco para impressão frente e verso —]]
-  }
-}
-"""
+                f'#text(size: 1.05em)[*{escape_typst_text(req.examTitle)}* — {t["cut_here"]} ({escape_typst_text(var.variationCode)})]'
             )
+            if st_name:
+                doc_parts.append(f' \\\n*{t["student"]}:* {escape_typst_text(st_name)} ({escape_typst_text(st_code or "")})')
+            doc_parts.append(omr_block_typst)
+    else:
+        doc_parts.append(questions_section)
+        if obj_qs:
+            doc_parts.append(omr_block_typst)
 
-        main_typ_path = os.path.join(workdir, "exam.typ")
-        with open(main_typ_path, "w", encoding="utf-8") as tf:
-            tf.write("\n".join(doc_parts))
+    var_typ_path = os.path.join(workdir, f"exam_{v_idx}.typ")
+    with open(var_typ_path, "w", encoding="utf-8") as tf:
+        tf.write("\n".join(doc_parts))
 
+    pdf_bytes = typst.compile(var_typ_path)
+    if pdf_bytes is None:
+        raise RuntimeError("Typst retornou PDF vazio")
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    return pdf_bytes, len(reader.pages)
+
+
+def compile_exam_pdf(req: ExamCompileRequest) -> tuple[bytes, int]:
+    """Compila variacoes com numeracao isolada por prova e duplex par."""
+    layout = req.layout
+    with tempfile.TemporaryDirectory(prefix="mpmv_pdf_") as workdir:
+        if req.pageNumberingPerVariation:
+            writer = PdfWriter()
+            verso_reader: PdfReader | None = None
+            for v_idx, var in enumerate(req.variations):
+                v_bytes, v_pages = _compile_single_variation(req, var, v_idx, workdir)
+                v_reader = PdfReader(io.BytesIO(v_bytes))
+                for p in v_reader.pages:
+                    writer.add_page(p)
+                if layout.duplex and (v_pages % 2 == 1):
+                    if verso_reader is None:
+                        verso_reader = _compile_blank_verso_page(layout, workdir)
+                    writer.add_page(verso_reader.pages[0])
+            out_buf = io.BytesIO()
+            writer.write(out_buf)
+            merged_bytes = out_buf.getvalue()
+            return merged_bytes, len(writer.pages)
+
+        # Fallback legado: compilacao unica com contagem global
+        t = LABELS_I18N[layout.examLanguage]
+        doc_parts: list[str] = [_page_preamble(layout, req.watermarkMode, req.watermarkLabel)]
+        for v_idx, var in enumerate(req.variations):
+            if v_idx > 0:
+                doc_parts.append('#pagebreak(to: "odd")' if layout.duplex else "#pagebreak()")
+            v_bytes, _ = _compile_single_variation(req, var, v_idx, workdir)
+            # Nao usado em modo legado; mantendo apenas compilacao por bloco
+        main_typ_path = os.path.join(workdir, "exam_0.typ")
         pdf_bytes = typst.compile(main_typ_path)
-        if pdf_bytes is None:
-            raise RuntimeError("Typst retornou PDF vazio")
-
-        reader = PdfReader(__import__("io").BytesIO(pdf_bytes))
+        reader = PdfReader(io.BytesIO(pdf_bytes))
         return pdf_bytes, len(reader.pages)
 
 
@@ -376,7 +419,7 @@ def compile_answer_sheets_only_pdf(req: AnswerSheetOnlyRequest) -> tuple[bytes, 
     obj_qs = normalize_omr_questions([q.model_dump() for q in req.questionsSpec])
 
     with tempfile.TemporaryDirectory(prefix="mpmv_sheet_") as workdir:
-        doc_parts: list[str] = [_page_preamble(layout)]
+        doc_parts: list[str] = [_page_preamble(layout, req.watermarkMode, req.watermarkLabel)]
         cards_typst: list[str] = []
         custom_hdr_file = _save_base64_asset(req.header.customHeaderBase64, workdir, "sheet_custom_hdr")
 

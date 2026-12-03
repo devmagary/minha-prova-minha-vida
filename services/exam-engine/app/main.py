@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -58,6 +59,7 @@ async def preview_pdf(
     req: ExamCompileRequest,
     _: EngineAuthDep,
     output: Annotated[str, Query()] = "png",
+    maxPages: Annotated[int, Query(ge=1, le=12)] = 6,
 ) -> Response:
     preview_req = req.model_copy(
         update={
@@ -78,6 +80,28 @@ async def preview_pdf(
 
     pdf_doc = pdfium.PdfDocument(pdf_bytes)
     try:
+        if output == "json":
+            pages_b64: list[str] = []
+            limit = min(len(pdf_doc), maxPages)
+            for idx in range(limit):
+                bitmap = pdf_doc[idx].render(scale=140 / 72)
+                pil_img = bitmap.to_pil()
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                pages_b64.append(f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}")
+            return Response(
+                content=json.dumps(
+                    {
+                        "pageCount": page_count,
+                        "renderedPages": limit,
+                        "compileMs": elapsed_ms,
+                        "pages": pages_b64,
+                    }
+                ),
+                media_type="application/json",
+                headers={"X-Page-Count": str(page_count), "X-Compile-Ms": str(elapsed_ms)},
+            )
+
         page = pdf_doc[0]
         bitmap = page.render(scale=150 / 72)
         pil_img = bitmap.to_pil()

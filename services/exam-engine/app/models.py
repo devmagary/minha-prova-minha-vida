@@ -85,6 +85,9 @@ class ExamCompileRequest(BaseModel):
     header: HeaderConfig = Field(default_factory=HeaderConfig)
     layout: LayoutConfig = Field(default_factory=LayoutConfig)
     variations: list[VariationInputModel] = Field(min_length=1)
+    pageNumberingPerVariation: bool = True
+    watermarkMode: Literal["none", "hourly_educational", "demo"] = "none"
+    watermarkLabel: str | None = None
 
 
 class AnswerSheetQuestionSpec(BaseModel):
@@ -102,6 +105,8 @@ class AnswerSheetOnlyRequest(BaseModel):
     layout: LayoutConfig = Field(default_factory=LayoutConfig)
     questionsSpec: list[AnswerSheetQuestionSpec] = Field(default_factory=list)
     variations: list[VariationInputModel] = Field(min_length=1)
+    watermarkMode: Literal["none", "hourly_educational", "demo"] = "none"
+    watermarkLabel: str | None = None
 
 
 class OMRQuestionGrade(BaseModel):

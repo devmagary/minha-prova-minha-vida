@@ -7,7 +7,8 @@ import {
   type RandomizationMode,
 } from "@mpmv/core";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
-import { callEngineCompilePdf, callEnginePreviewPng, type EngineVariationInput } from "@/lib/engine";
+import { callEngineCompilePdf, callEnginePreviewPages, type EngineVariationInput } from "@/lib/engine";
+import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { getExamById, listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
 import type { PrintJobDTO, PrintVariationDTO } from "@/lib/types";
 
@@ -37,6 +38,17 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     };
 
     const action = body.action === "preview" ? "preview" : "compile";
+    if (action === "compile") {
+      const quota = await enforceFreeTierQuota(user.email, "pdf");
+      if (!quota.allowed) {
+        return NextResponse.json(
+          { error: quota.message },
+          { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } },
+        );
+      }
+    }
+
+    const watermark = resolveWatermarkForTeacher(user.email);
     const randomizationMode: RandomizationMode = body.randomizationMode ?? "questions_and_items";
     const jobCode = action === "preview" ? "PREVIEW" : makePublicJobCode();
     const secret = getQrHmacSecret();
@@ -140,10 +152,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       header: exam.headerConfig,
       layout: exam.layoutConfig,
       variations: engineVariations,
+      pageNumberingPerVariation: true,
+      watermarkMode: watermark.watermarkMode,
+      watermarkLabel: watermark.watermarkLabel,
     };
 
     if (action === "preview") {
-      const preview = await callEnginePreviewPng(enginePayload);
+      const preview = await callEnginePreviewPages(enginePayload, 6);
       return NextResponse.json(preview);
     }
 
