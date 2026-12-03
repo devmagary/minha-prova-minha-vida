@@ -2,23 +2,34 @@
   "expo": {
     "name": "Minha Prova Minha Vida",
     "slug": "minha-prova-minha-vida",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "scheme": "mpmv",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.minhaprova.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "A câmera é usada para ler o QR Code e corrigir o cartão-resposta OMR."
+        "NSCameraUsageDescription": "A câmera é usada para ler o QR Code e corrigir o cartão-resposta OMR.",
+        "NSPhotoLibraryUsageDescription": "Permite selecionar fotos de cartões-resposta OMR da galeria."
       }
     },
     "android": {
       "package": "app.minhaprova.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#4f46e5"
+      },
       "permissions": [
         "CAMERA",
         "android.permission.CAMERA"
       ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
@@ -28,8 +39,24 @@
           "cameraPermission": "Permita o acesso à câmera para escanear o QR Code e as bolhas OMR das provas."
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permita selecionar fotos da galeria para corrigir cartões OMR."
+        }
+      ],
       "expo-sqlite",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#0f172a"
+        }
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": false
