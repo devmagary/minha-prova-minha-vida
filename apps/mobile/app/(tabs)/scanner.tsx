@@ -9,7 +9,16 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
+import {
+  CameraView,
+  useCameraPermissions,
+  type BarcodeScanningResult,
+  type CameraViewProps,
+} from "expo-camera";
+
+const TypedCameraView = CameraView as unknown as React.ComponentType<
+  CameraViewProps & { ref?: React.Ref<CameraView> }
+>;
 import NetInfo from "@react-native-community/netinfo";
 import { decodeAndVerifyQrPayload, type QrExamPayload } from "@mpmv/core";
 import {
@@ -163,7 +172,7 @@ export default function ScannerScreen() {
 
   return (
     <View style={styles.root}>
-      <CameraView
+      <TypedCameraView
         ref={cameraRef}
         style={styles.camera}
         facing="back"
@@ -226,7 +235,7 @@ export default function ScannerScreen() {
             </Pressable>
           </View>
         </View>
-      </CameraView>
+      </TypedCameraView>
 
       <Modal visible={manualModalOpen} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>

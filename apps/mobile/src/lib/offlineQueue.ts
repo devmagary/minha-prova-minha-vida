@@ -1,8 +1,15 @@
-import { Platform } from "react-native";
-import * as FileSystem from "expo-file-system";
 import NetInfo from "@react-native-community/netinfo";
 import { uploadOmrPhoto } from "./api";
-import { getMobileDb } from "./settings";
+import {
+  deleteSyncedQueueRows,
+  insertQueueRow,
+  listPendingQueueRows,
+  listQueueRows,
+  markQueueRowError,
+  markQueueRowSynced,
+  persistQueuePhoto,
+  resetQueueRowPending,
+} from "./mobileStorage";
 
 export interface QueuedScanRecord {
   id: string;
@@ -22,19 +29,6 @@ function makeId(): string {
   return `scan_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
 }
 
-async function persistPhotoLocally(tempUri: string, id: string): Promise<string> {
-  const baseDir = FileSystem.documentDirectory;
-  if (!baseDir) return tempUri;
-  const folder = `${baseDir}omr-queue/`;
-  const info = await FileSystem.getInfoAsync(folder);
-  if (!info.exists) {
-    await FileSystem.makeDirectoryAsync(folder, { intermediates: true });
-  }
-  const dest = `${folder}${id}.jpg`;
-  await FileSystem.copyAsync({ from: tempUri, to: dest });
-  return dest;
-}
-
 export async function enqueueOfflineScan(params: {
   photoUri: string;
   qrRaw: string;
@@ -44,23 +38,21 @@ export async function enqueueOfflineScan(params: {
   discursiveScore?: number;
 }): Promise<QueuedScanRecord> {
   const id = makeId();
-  const savedUri = await persistPhotoLocally(params.photoUri, id);
+  const savedUri = await persistQueuePhoto(params.photoUri, id);
   const now = new Date().toISOString();
-  const db = await getMobileDb();
-  await db.runAsync(
-    `INSERT INTO scan_queue (id, photo_uri, qr_raw, variation_code, job_code, student_id, discursive_score, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-    [
-      id,
-      savedUri,
-      params.qrRaw,
-      params.variationCode,
-      params.jobCode,
-      params.studentId ?? null,
-      params.discursiveScore ?? 0,
-      now,
-    ],
-  );
+  await insertQueueRow({
+    id,
+    photo_uri: savedUri,
+    qr_raw: params.qrRaw,
+    variation_code: params.variationCode,
+    job_code: params.jobCode,
+    student_id: params.studentId ?? null,
+    discursive_score: params.discursiveScore ?? 0,
+    status: "pending",
+    result_json: null,
+    error_message: null,
+    created_at: now,
+  });
   return {
     id,
     photoUri: savedUri,
@@ -77,22 +69,7 @@ export async function enqueueOfflineScan(params: {
 }
 
 export async function listQueuedScans(): Promise<QueuedScanRecord[]> {
-  if (Platform.OS === "web") return [];
-  const db = await getMobileDb();
-  const rows = await db.getAllAsync<{
-    id: string;
-    photo_uri: string;
-    qr_raw: string;
-    variation_code: string;
-    job_code: string;
-    student_id: string | null;
-    discursive_score: number;
-    status: "pending" | "synced" | "error";
-    result_json: string | null;
-    error_message: string | null;
-    created_at: string;
-  }>("SELECT * FROM scan_queue ORDER BY created_at DESC LIMIT 200");
-
+  const rows = await listQueueRows();
   return rows.map((r) => ({
     id: r.id,
     photoUri: r.photo_uri,
@@ -108,30 +85,24 @@ export async function listQueuedScans(): Promise<QueuedScanRecord[]> {
   }));
 }
 
+export async function getPendingQueueCount(): Promise<number> {
+  const pending = await listPendingQueueRows();
+  return pending.length;
+}
+
 let syncInFlight = false;
 
 export async function syncPendingScans(): Promise<{ synced: number; failed: number }> {
-  if (Platform.OS === "web") return { synced: 0, failed: 0 };
   if (syncInFlight) return { synced: 0, failed: 0 };
   const net = await NetInfo.fetch();
-  if (!net.isConnected) return { synced: 0, failed: 0 };
+  if (net.isConnected === false) return { synced: 0, failed: 0 };
 
   syncInFlight = true;
   let synced = 0;
   let failed = 0;
 
   try {
-    const db = await getMobileDb();
-    const pending = await db.getAllAsync<{
-      id: string;
-      photo_uri: string;
-      job_code: string;
-      student_id: string | null;
-      discursive_score: number;
-    }>(
-      "SELECT id, photo_uri, job_code, student_id, discursive_score FROM scan_queue WHERE status IN ('pending', 'error') ORDER BY created_at ASC",
-    );
-
+    const pending = await listPendingQueueRows();
     for (const item of pending) {
       try {
         const res = await uploadOmrPhoto({
@@ -140,17 +111,11 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
           studentId: item.student_id,
           discursiveScore: item.discursive_score,
         });
-        await db.runAsync(
-          "UPDATE scan_queue SET status = 'synced', result_json = ?, error_message = NULL WHERE id = ?",
-          [JSON.stringify(res.submission), item.id],
-        );
+        await markQueueRowSynced(item.id, JSON.stringify(res.submission));
         synced += 1;
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Erro ao enviar";
-        await db.runAsync(
-          "UPDATE scan_queue SET status = 'error', error_message = ? WHERE id = ?",
-          [msg, item.id],
-        );
+        await markQueueRowError(item.id, msg);
         failed += 1;
       }
     }
@@ -162,14 +127,10 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
 }
 
 export async function retrySingleQueuedScan(id: string): Promise<void> {
-  if (Platform.OS === "web") return;
-  const db = await getMobileDb();
-  await db.runAsync("UPDATE scan_queue SET status = 'pending', error_message = NULL WHERE id = ?", [id]);
+  await resetQueueRowPending(id);
   await syncPendingScans();
 }
 
 export async function clearSyncedScans(): Promise<void> {
-  if (Platform.OS === "web") return;
-  const db = await getMobileDb();
-  await db.runAsync("DELETE FROM scan_queue WHERE status = 'synced'");
+  await deleteSyncedQueueRows();
 }

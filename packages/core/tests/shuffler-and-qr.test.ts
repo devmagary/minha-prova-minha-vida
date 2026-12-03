@@ -58,6 +58,13 @@ describe("Embaralhamento Determinístico e QR Codec Assinado", () => {
     const nodeHex = createHmac("sha256", secret).update("abc123").digest("hex");
     expect(hmacSha256Hex(secret, "abc123")).toBe(nodeHex);
 
+    // Paridade com chave > 64 bytes (bloco HMAC) e acentuacao UTF-8
+    const longKey = "chave-muito-longa-ultrapassando-64-bytes-para-testar-hash-da-chave-em-hmac-sha256-mpmv";
+    const utf8Msg = "Prova de Matemática · Turma Ação & Reação π≈3,14";
+    expect(hmacSha256Hex(longKey, utf8Msg)).toBe(
+      createHmac("sha256", longKey).update(utf8Msg, "utf8").digest("hex"),
+    );
+
     const v0 = generateExamVariation({
       jobCode: "2026001",
       variationIndex: 0,
@@ -87,5 +94,12 @@ describe("Embaralhamento Determinístico e QR Codec Assinado", () => {
       valid: false,
       reason: "invalid_signature",
     });
+
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      expect(decodeAndVerifyQrPayload(encoded, secret).valid).toBe(true);
+    }
+    const avgMs = (performance.now() - t0) / 20;
+    expect(avgMs).toBeLessThan(5);
   });
 });

@@ -77,15 +77,49 @@ function hasSupabaseSessionCookie(req: NextRequest): boolean {
     .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token") && Boolean(c.value));
 }
 
+function resolveCorsOrigin(origin: string | null): string | null {
+  if (!origin) return null;
+  const trimmed = origin.trim();
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  const extra = (process.env.ALLOWED_MOBILE_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (extra.includes(trimmed)) return trimmed;
+  return null;
+}
+
+function applyApiCorsHeaders(res: NextResponse, origin: string | null): NextResponse {
+  const allowed = resolveCorsOrigin(origin);
+  if (allowed) {
+    res.headers.set("Access-Control-Allow-Origin", allowed);
+    res.headers.set("Vary", "Origin");
+    res.headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
+    res.headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.headers.set("Access-Control-Max-Age", "86400");
+  }
+  return res;
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const origin = req.headers.get("origin");
 
-  if (isPublicPath(pathname)) {
-    return NextResponse.next();
+  if (pathname.startsWith("/api/")) {
+    if (req.method === "OPTIONS") {
+      return applyApiCorsHeaders(new NextResponse(null, { status: 204 }), origin);
+    }
+    return applyApiCorsHeaders(NextResponse.next(), origin);
   }
 
-  // API routes fazem validacao criptografica completa via getAuthenticatedTeacher()
-  if (pathname.startsWith("/api/")) {
+  if (isPublicPath(pathname)) {
     return NextResponse.next();
   }
 
