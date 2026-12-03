@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Tabs, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { getPendingQueueCount } from "@/lib/offlineQueue";
+import { getPendingQueueCount, subscribeQueueChanges } from "@/lib/offlineQueue";
 
 export default function TabsLayout() {
   const [pendingCount, setPendingCount] = useState(0);
@@ -22,6 +22,7 @@ export default function TabsLayout() {
 
   useEffect(() => {
     refreshBadge();
+    return subscribeQueueChanges(refreshBadge);
   }, [refreshBadge]);
 
   return (
@@ -65,6 +66,15 @@ export default function TabsLayout() {
           title: "Fila Offline",
           tabBarLabel: "Fila",
           tabBarBadge: pendingCount > 0 ? pendingCount : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: "#dc2626",
+            color: "#ffffff",
+            fontSize: 10,
+            fontWeight: "700",
+            minWidth: 18,
+            height: 18,
+            lineHeight: 16,
+          },
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
             <Ionicons name="cloud-upload-outline" size={Math.min(size, 22)} color={color} />
           ),

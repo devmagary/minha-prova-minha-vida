@@ -465,20 +465,30 @@ export default function ScannerScreen() {
 
             <Text style={styles.modalLabel}>Vincular Aluno (Prova Avulsa)</Text>
             <ScrollView style={styles.studentList}>
-              {students.map((st) => (
-                <Pressable
-                  key={st.id}
-                  onPress={() => setSelectedStudentId(st.id)}
-                  style={[
-                    styles.studentRow,
-                    selectedStudentId === st.id && styles.studentRowSelected,
-                  ]}
-                >
-                  <Text style={styles.studentRowText}>
-                    {st.enrollmentCode} — {st.fullName}
-                  </Text>
-                </Pressable>
-              ))}
+              {students.map((st) => {
+                const selected = selectedStudentId === st.id;
+                return (
+                  <Pressable
+                    key={st.id}
+                    onPress={() => setSelectedStudentId(st.id)}
+                    style={[styles.studentRow, selected && styles.studentRowSelected]}
+                  >
+                    <Text
+                      style={[
+                        styles.studentRowText,
+                        selected && styles.studentRowTextSelected,
+                      ]}
+                    >
+                      {st.enrollmentCode} — {st.fullName}
+                    </Text>
+                    <Ionicons
+                      name={selected ? "checkmark-circle" : "ellipse-outline"}
+                      size={18}
+                      color={selected ? "#4f46e5" : "#94a3b8"}
+                    />
+                  </Pressable>
+                );
+              })}
             </ScrollView>
 
             <View style={styles.modalActions}>
@@ -606,15 +616,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#ffffff",
   },
   cropCard: {
-    marginTop: 12,
+    marginTop: 10,
     backgroundColor: "#ffffff",
     borderRadius: 14,
-    padding: 12,
+    padding: 10,
     borderWidth: 1,
     borderColor: "#cbd5e1",
   },
   cropTitle: { fontSize: 12, fontWeight: "700", color: "#0f172a", marginBottom: 8 },
-  cropImage: { width: "100%", height: 185, borderRadius: 8, backgroundColor: "#f1f5f9" },
+  cropImage: { width: "100%", height: 155, borderRadius: 8, backgroundColor: "#f1f5f9" },
   cropThumbNative: { width: "100%", height: 110, borderRadius: 8, backgroundColor: "#1e293b" },
   bottomPanel: {
     backgroundColor: "#0f172a",
@@ -702,13 +712,17 @@ const styles = StyleSheet.create({
   },
   studentList: { maxHeight: 200, marginVertical: 6 },
   studentRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     padding: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: "#e2e8f0",
     marginBottom: 6,
   },
-  studentRowSelected: { backgroundColor: "#eef2ff", borderColor: "#4f46e5" },
-  studentRowText: { fontSize: 13, color: "#0f172a", fontWeight: "600" },
+  studentRowSelected: { backgroundColor: "#e0e7ff", borderColor: "#4f46e5", borderWidth: 2 },
+  studentRowText: { fontSize: 13, color: "#0f172a", fontWeight: "600", flex: 1 },
+  studentRowTextSelected: { color: "#312e81", fontWeight: "700" },
   modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 12 },
 });

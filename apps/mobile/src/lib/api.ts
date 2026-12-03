@@ -218,7 +218,24 @@ export async function fetchJobDetails(jobIdOrCode: string): Promise<{
 
 export async function fetchJobStudents(jobCode: string): Promise<MobileStudentItem[]> {
   const data = await fetchJobDetails(jobCode);
-  return data.students;
+  const jobStudentIds = new Set(
+    data.variations
+      .map((v) => v.studentId)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const scoped =
+    jobStudentIds.size > 0
+      ? data.students.filter((s) => jobStudentIds.has(s.id))
+      : data.students;
+  const seen = new Set<string>();
+  const unique: MobileStudentItem[] = [];
+  for (const st of scoped) {
+    const key = `${st.enrollmentCode.trim().toLowerCase()}::${st.fullName.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(st);
+  }
+  return unique;
 }
 
 export async function updateJobRelease(

@@ -25,6 +25,19 @@ export interface QueuedScanRecord {
   createdAt: string;
 }
 
+const queueListeners = new Set<() => void>();
+
+export function subscribeQueueChanges(listener: () => void): () => void {
+  queueListeners.add(listener);
+  return () => queueListeners.delete(listener);
+}
+
+function notifyQueueChanges(): void {
+  for (const fn of queueListeners) {
+    fn();
+  }
+}
+
 function makeId(): string {
   return `scan_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
 }
@@ -53,6 +66,7 @@ export async function enqueueOfflineScan(params: {
     error_message: null,
     created_at: now,
   });
+  notifyQueueChanges();
   return {
     id,
     photoUri: savedUri,
@@ -123,6 +137,7 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
     }
   } finally {
     syncInFlight = false;
+    notifyQueueChanges();
   }
 
   return { synced, failed };
@@ -130,9 +145,11 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
 
 export async function retrySingleQueuedScan(id: string): Promise<void> {
   await resetQueueRowPending(id);
+  notifyQueueChanges();
   await syncPendingScans();
 }
 
 export async function clearSyncedScans(): Promise<void> {
   await deleteSyncedQueueRows();
+  notifyQueueChanges();
 }
