@@ -89,3 +89,97 @@ PRONTO QUANDO: as três verificações passarem (Crítico independente sem achad
 AMBIENTE
 
 SO Windows 11 (`NT 10.0.26300.0`), Node `v24.19.0`, npm `12.1.0`, `pnpm@9.15.4` local (`.\node_modules\.bin\pnpm.cmd`), Python `.venv` `3.14.7` (`services\exam-engine\.venv\Scripts\pytest.exe` e `uvicorn.exe`), Git `2.55.0`, sem Docker CLI local; instalações npm no Windows devem usar `.\node_modules\.bin\pnpm.cmd install` fora do sandbox e comandos de teste/build rodam no sandbox. Guarde scripts, evidências e pacotes do crítico em `trabalho/`, dentro desta pasta (ignorada no `.gitignore`).
+
+
+---
+
+# PARTE 2 — REFATORAÇÃO E PRONTIDÃO DE PRODUÇÃO MOBILE (ANDROID, iOS E EXPO WEB)
+
+Construa a refatoração completa e pronta para produção do aplicativo mobile **Minha Prova Minha Vida** (`apps/mobile`), que rode em **Android e iOS (Expo React Native com Expo SDK estável mais recente compatível com o Expo Go atual + EAS Build gratuito)** e também em **Expo Web** para validação rápida no navegador: eliminar completamente quebras de runtime nativo/web (`node:crypto` no `@mpmv/core`, incompatibilidade de SDK e `expo-sqlite` no navegador), entregar um scanner OMR de sala de aula de alta confiabilidade (moldura dos 4 fiduciais, lanterna/flash, fallback de galeria/arquivo, compressão `<= 350 KB`, recorte OMR anotado e fila offline SQLite resiliente) e preparar empacotamento completo de produção (`eas.json`, ícones, splash e permissões Android/iOS). Ele precisa atingir **0 erros em `expo-doctor`, `expo export --platform all`, testes unitários, console Web e regressão Web/Engine, além de 0 achados acima de `"menor"` pelo crítico independente cego** e permitir **que qualquer professor corrija provas em segundos pelo celular em sala de aula (com ou sem internet) e libere resultados com `variationPin` sem custo de infraestrutura**.
+
+## PRIORIDADES MOBILE (nesta ordem, quando entrarem em conflito)
+
+1. **Confiabilidade da correção OMR/Offline:** Leitura e validação criptográfica HMAC-SHA256 do QR Code em JS puro (idêntica em Node, Hermes Android/iOS e Browser), compressão de foto `<= 350 KB`, fila offline SQLite nativa (com fallback `localStorage` no Web) e sincronização automática com retry sem perda de fotos ou duplicidade.
+2. **Velocidade e UX do scanner em sala:** Fluxo de correção sem atrito com moldura visual dos 4 fiduciais, botão de flash/lanterna, fallback de galeria/arquivo, visualização imediata do recorte OMR anotado, status claro de cold start (`"Acordando motor OMR..."`), abas com ícones reais (`@expo/vector-icons`), badges de pendentes e exibição de `variationPin` na aba de Provas.
+3. **Prontidão de produção Android/iOS:** Upgrade para o Expo SDK estável mais recente suportado pelo Expo Go atual da loja, isolamento seguro de dependências no monorepo sem quebrar `apps/web` (Next.js 14 + React 18.3.1), assets reais (`icon`, `adaptive-icon`, `splash`), `eas.json` (`development`, `preview` APK, `production` AAB/IPA) e permissões corretas para Google Play e App Store.
+4. **Custo zero (Free Tier):** 100% compatível com Expo Go, EAS Build Free Tier, Vercel Hobby (`<= 4,5 MB` por payload), Supabase Free e `exam-engine` Docker gratuito.
+
+## RESTRIÇÕES MOBILE
+
+Tecnologia e dependências: Atualizar `apps/mobile` para a versão estável mais recente do **Expo SDK** disponível no npm compatível com o Expo Go atual (validada via `npx expo-doctor` com 0 erros críticos), isolando o hoisting do `pnpm` no monorepo caso o novo SDK utilize React 19, de modo a preservar `apps/web` intacto em Next.js 14 + `react@18.3.1`. Substituir `node:crypto` em `packages/core/src/exam/qrCodec.ts` por implementação **HMAC-SHA256 em JavaScript puro** (ou `@noble/hashes`) 100% livre de módulos Node.js, mantendo compatibilidade bit-a-bit com a verificação HMAC em Python (`services/exam-engine/app/qr_helper.py`). Usar `@expo/vector-icons` para ícones das abas, `expo-image-picker` para fallback de galeria/arquivo e `expo-image-manipulator` (ou Canvas no Web) para compressão `<= 350 KB`. Proibido introduzir SDKs pagos.
+
+Origem de dados e recursos: Persistência dual obrigatória — `expo-sqlite` + `expo-file-system` no Android/iOS nativo e fallback `localStorage` no Expo Web. Comunicação autenticada via `Authorization: Bearer <token>` com `apps/web/src/app/api/**` (adicionando headers CORS configuráveis nas rotas `/api/**` do Next.js para permitir chamadas do Expo Web em desenvolvimento e origens autorizadas).
+
+Formato de entrega: `apps/mobile` pronto para abrir imediatamente no Expo Go atual (LAN/tunnel), no Expo Web (`http://localhost:8081`) e para build de produção via `eas.json` (`development`, `preview`, `production`) com assets reais em `apps/mobile/assets/` (`icon.png`, `adaptive-icon.png`, `splash-icon.png`, `favicon.png`). Informe versão exata do Expo SDK instalado, tamanho dos bundles gerados por `expo export --platform all` (Android, iOS e Web), tamanho em KB da foto OMR comprimida e contagem de erros de console no runtime Expo Web (exigido `0`).
+
+Engenharia e runtime: `packages/core` não pode importar `node:crypto`, `node:fs`, `node:path` nem depender de `Buffer` global ausente no Hermes. `apps/mobile/metro.config.js` deve suportar monorepo `pnpm` (`watchFolders`, `nodeModulesPaths`, `unstable_enableSymlinks` quando aplicável) e manter `blockList` ignorando `trabalho/` e `.git/`. Chamadas de rede em `apps/mobile/src/lib/api.ts` devem tratar timeout/cold start com retry idempotente e feedback amigável.
+
+Originalidade e referências: Manter aderência total a `AGENTS.md` (abaixo de `24.000` bytes), commits atômicos em PT-BR Conventional Commits na branch `main` e artefatos de verificação em `trabalho/` (ignorado no `.gitignore`).
+
+## ALVO MOBILE
+
+Ambiente alvo: Produção em celulares **Android e iOS** (Expo Go atual + EAS Build APK/AAB/IPA) e testes locais no **Windows 11** (`Node v24.19.0`, `pnpm@9.15.4`, Chrome headless CDP em viewport mobile `390×844` contra Next.js `:3000` + Exam Engine `:8000`).
+
+Metas mensuráveis (SLA):
+- `npx expo-doctor`: `0` erros críticos.
+- `npx expo export --platform all` (Android + iOS + Web): exit `0`, `0` erros de resolução de módulo.
+- Validação QR HMAC-SHA256 em JS puro: `< 5 ms` (média/p99) com `100%` de paridade frente ao backend Python.
+- Compressão de foto OMR no cliente mobile: `<= 350 KB`.
+- Fluxo completo de upload + correção OMR local (Mobile -> Next.js -> Exam Engine): `< 1,5 s` (instância quente) com `100%` de acurácia.
+- Runtime Expo Web (todas as 5 telas em `390×844`): `0` erros de console (`console.error` / `pageerror`) e `0` falhas HTTP inesperadas.
+- Zero regressão: `pnpm -r typecheck`, `pnpm --filter @mpmv/core test`, `pytest` (`6/6`) e `next build` (`exit 0`).
+
+## ESPECIFICAÇÃO MOBILE
+
+Núcleo funcional:
+1. **Onda M1 — Correção Estrutural do Runtime (`@mpmv/core` + Upgrade Expo SDK + Monorepo):**
+   - Reescrever assinatura/verificação HMAC-SHA256 em `packages/core/src/exam/qrCodec.ts` sem `node:crypto` (JS puro / `@noble/hashes`), cobrindo testes Vitest de paridade HMAC-SHA256 + compatibilidade com Python `exam-engine`.
+   - Atualizar `apps/mobile` para o Expo SDK estável mais recente compatível com o Expo Go atual da loja, ajustando isolamento no monorepo `pnpm` para não quebrar `apps/web` (`next@14.2.28`, `react@18.3.1`), e validar `metro.config.js` + `npx expo-doctor`.
+   - Configurar headers CORS limpos nas rotas `/api/**` do `apps/web` (em `next.config.mjs` ou `middleware.ts`) para suportar requisições cross-origin do Expo Web (`http://localhost:8081`) e clientes mobile.
+
+2. **Onda M2 — Scanner OMR de Sala de Aula, Fila Offline & UX Completa:**
+   - **Scanner OMR (`app/(tabs)/scanner.tsx`):** Moldura visual translúcida indicando posicionamento dos 4 fiduciais OMR, botão de flash/lanterna (`enableTorch`), botão alternativo `"Escolher Foto da Galeria"` (`expo-image-picker` / input de arquivo no Web), compressão da foto para `<= 350 KB` antes do envio, estado de carregamento amigável (`"Acordando motor OMR e corrigindo..."`), exibição do **recorte OMR anotado** (`annotatedImageBase64`) após correção, vínculo rápido de aluno avulso e lançamento de nota discursiva.
+   - **Navegação e Demais Telas:** Ícones reais nas 4 abas (`@expo/vector-icons`: câmera, fila com badge numérico de pendentes, provas, configurações) em `app/(tabs)/_layout.tsx`; tela `Provas` (`exams.tsx`) exibindo filtro/busca, controles de liberação e `variationPin` das variações; tela `Fila Offline` (`queue.tsx`) com status claro (`pendente`/`sincronizado`/`erro`), retry individual/em lote e compatibilidade SQLite nativo + fallback Web; tela `Login` (`(auth)/login.tsx`) e `Config` (`config.tsx`) testadas de ponta a ponta com login/cadastro/reset/Google OAuth e teste de conexão ao servidor.
+
+3. **Onda M3 — Prontidão de Produção Android/iOS (Assets + EAS Build + Testes Unitários):**
+   - Gerar assets gráficos limpos e reais em `apps/mobile/assets/` (`icon.png` 1024×1024, `adaptive-icon.png` 1024×1024, `splash-icon.png`, `favicon.png`) e vinculá-los em `apps/mobile/app.json`.
+   - Criar `apps/mobile/eas.json` com perfis `development` (dev-client), `preview` (APK interno Android + simulador iOS) e `production` (AAB Google Play + IPA App Store com auto-increment).
+   - Adicionar suíte de testes automatizados em `apps/mobile` cobrindo validação QR HMAC em Hermes/JS, `settings` (Web/native), fila offline e cliente API com retry.
+
+Comportamento e regras: Sem token válido, o app redireciona para `/(auth)/login`; com token válido, abre diretamente no Scanner OMR. Em queda de rede ou falha temporária do servidor durante o scan, a foto é preservada na fila offline local sem perda e sincronizada automaticamente quando a conexão retornar.
+
+Qualidade e acabamento: Interface limpa em PT-BR com contraste alto para uso em sala de aula, áreas de toque `>= 44 px`, feedback imediato de sucesso/erro, ícones consistentes nas abas e zero textos truncados ou sobrepostos em viewport `390×844`.
+
+Robustez e casos de borda:
+- **Invariante M1 (Paridade HMAC):** QR gerado pelo Web/Core deve validar com `100%` de sucesso tanto no app Mobile (JS puro) quanto no `exam-engine` (Python).
+- **Invariante M2 (Zero Node Built-ins no Bundle Mobile):** `expo export --platform all` nunca pode falhar por `node:crypto`, `fs`, `path` ou `Buffer`.
+- **Invariante M3 (Zero Regressão no Web):** Nenhuma alteração de monorepo/hoisting ou `@mpmv/core` pode quebrar `next build`, `pytest` ou os testes do `@mpmv/core`.
+- **Invariante M4 (Permissão de Câmera e Fallback):** Negar permissão de câmera ou rodar no navegador sem câmera deve exibir explicação clara + botão funcional de seleção de foto da galeria/arquivo.
+
+Limites do escopo: Não incluir edição/criação de questões ou diagramação de provas no app mobile (permanecem no painel Web).
+
+## INTERFACES E INTERAÇÃO MOBILE
+
+- **Rotas Expo Router (`apps/mobile/app/`):** `/(auth)/login` (Entrar / Criar Conta / Recuperar / Google OAuth `mpmv://auth/callback`), `/(tabs)/scanner` (Câmera QR+OMR, moldura 4 fiduciais, flash, galeria, recorte auditável, vínculo rápido e nota discursiva), `/(tabs)/queue` (Fila Offline SQLite/Web com badge e retry), `/(tabs)/exams` (Lotes, controle de liberação em 4 níveis e `variationPin`) e `/(tabs)/config` (URL do servidor, teste de conexão, segredo QR, logout).
+- **CLI / Build:** `pnpm --filter @mpmv/mobile dev` (Expo Go), `pnpm --filter @mpmv/mobile exec expo export --platform all` (validação de bundles Android/iOS/Web), `eas build --platform android --profile preview` (APK gratuito via EAS).
+
+## VERIFICAÇÃO MOBILE
+
+## Crítico independente (Mobile): um subagente separado, novo a cada rodada, que vê SÓ capturas de tela reais em viewport mobile (`390×844`) de todas as telas do app (`01-mobile-login.png`, `02-mobile-scanner.png`, `03-mobile-scanner-result.png` com recorte OMR anotado, `04-mobile-queue.png`, `05-mobile-exams.png`, `06-mobile-config.png`), logs reais de `expo-doctor`, `expo export --platform all`, console do navegador (`0` erros) e transcrição E2E caixa-preta (login -> upload OMR -> nota -> liberação), nunca o seu código nem o seu raciocínio. Entregue a ele o pacote em `trabalho/critico-mobile-rodada-N/`. Escala: `"grave"` é crash de tela, erro de console/bundle, falha de autenticação/OMR/HMAC ou regressão no Web; `"médio"` é atrito de UX no scanner, ícone ausente, texto cortado/sobreposto em `390×844`, falta de feedback de loading/erro; `"menor"` é polimento estético leve ou microcopy. Itere até ele não apontar nada acima de `"menor"`.
+
+## Desempenho e métricas (Mobile): executar script automatizado gravando `trabalho/relatorio-verificacao-mobile.md`. Informe versão exata do Expo SDK, tamanho dos bundles Android/iOS/Web (`expo export`), latência média/p99/máx da validação QR HMAC em JS puro e do upload+correção OMR, tamanho máximo em KB da foto comprimida (`<= 350 KB`), contagem de erros de console no runtime Expo Web (`0`), e contagem exata de testes aprovados (`expo-doctor`, `typecheck`, Vitest, testes mobile, Pytest e `next build`).
+
+Testes funcionais (Mobile + Regressão):
+1. `npx expo-doctor` em `apps/mobile` (`0` erros críticos).
+2. `npx expo export --platform all` em `apps/mobile` (exit `0`, gerando bundles Android, iOS e Web sem erros).
+3. `.\node_modules\.bin\pnpm.cmd -r typecheck` (exit `0` nos 3 pacotes).
+4. `.\node_modules\.bin\pnpm.cmd --filter @mpmv/core test` (Vitest 100% aprovado, incluindo paridade HMAC JS puro).
+5. Testes automatizados do `apps/mobile` (QR HMAC, settings, fila offline, API client) 100% aprovados.
+6. `services\exam-engine\.venv\Scripts\pytest.exe services\exam-engine\tests -v` (100% aprovado) e `.\node_modules\.bin\pnpm.cmd --filter @mpmv/web build` (exit `0`).
+7. Script E2E real (`trabalho/run_mobile_verification.mjs`) subindo `exam-engine` (`:8000`) + `apps/web` (`:3000`) + `apps/mobile` Expo Web (`:8081`) e validando login, scanner/upload OMR, recorte anotado, aba Provas/Fila/Config e `0` erros de console via Chrome headless CDP (`390×844`).
+
+PRONTO QUANDO: as três verificações passarem (Crítico independente mobile sem achados acima de `"menor"`, Desempenho e métricas dentro dos SLAs e Testes funcionais Mobile + Regressão 100% aprovados). Entregue todos os commits atômicos em PT-BR na branch `main` (working tree limpo), `AGENTS.md` atualizado abaixo de `24.000` bytes, `HANDOFF.md` atualizado, `trabalho/relatorio-verificacao-mobile.md` e o pacote final aprovado do crítico mobile.
+
+AMBIENTE MOBILE
+
+SO Windows 11 (`NT 10.0.26300.0`), Node `v24.19.0`, `pnpm@9.15.4` local (`.\node_modules\.bin\pnpm.cmd`), Python `.venv` `3.14.7`, Chrome headless CDP para viewport mobile `390×844`, Git `2.55.0`. Instalações `pnpm` rodam com `BypassSandbox: true`; guarde scripts, evidências e pacotes do crítico em `trabalho/`.
