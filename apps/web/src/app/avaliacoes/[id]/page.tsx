@@ -1087,8 +1087,8 @@ export default function ExamBuilderPage() {
                 onChange={(e) => setRandomizationMode(e.target.value as RandomizationMode)}
                 className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
               >
-                <option value="questions_and_items">Questões + Alternativas MC</option>
-                <option value="full">Total (Questões + MC + Itens V/F)</option>
+                <option value="questions_and_items">Questões + Alternativas</option>
+                <option value="full">Total (Questões + Alternativas + Itens V/F)</option>
                 <option value="items_only">Somente Alternativas</option>
                 <option value="none">Sem Embaralhar</option>
               </select>

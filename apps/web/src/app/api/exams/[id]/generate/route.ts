@@ -50,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
     const watermark = resolveWatermarkForTeacher(user.email);
     const randomizationMode: RandomizationMode = body.randomizationMode ?? "questions_and_items";
-    const jobCode = action === "preview" ? "PREVIEW" : makePublicJobCode();
+    const jobCode = action === "preview" ? "MODELO" : makePublicJobCode();
     const secret = getQrHmacSecret();
 
     const students = body.classId ? await listStudentsByClass(body.classId, user.email) : [];

@@ -43,7 +43,7 @@ export function TeacherShell({
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900">
-      <aside className="w-full md:w-64 bg-slate-900 text-slate-100 flex flex-col shrink-0">
+      <aside className="w-full md:w-64 md:sticky md:top-0 md:h-screen bg-slate-900 text-slate-100 flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800">
           <div className="text-xs uppercase tracking-widest text-indigo-400 font-semibold">
             Painel do Professor

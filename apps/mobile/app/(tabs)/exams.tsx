@@ -181,7 +181,7 @@ export default function ExamsTabScreen() {
                         <Text style={styles.pinStudent} numberOfLines={1}>
                           {p.studentName}
                         </Text>
-                        <Text style={styles.pinCode}>{p.variationPin}</Text>
+                        <Text style={styles.pinCode}>PIN: {p.variationPin}</Text>
                       </View>
                     ))
                   )}

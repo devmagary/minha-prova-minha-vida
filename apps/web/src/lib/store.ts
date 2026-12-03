@@ -1459,8 +1459,10 @@ export async function updateSubmissionManual(
     );
     const r = rows[0];
     if (!r) return null;
-    const disc = patch.discursiveScore !== undefined ? patch.discursiveScore : Number(r.discursive_score);
     const obj = Number(r.objective_score);
+    const maxDiscursive = Math.max(0, Number((Number(r.max_score) - obj).toFixed(2)));
+    const rawDisc = patch.discursiveScore !== undefined ? patch.discursiveScore : Number(r.discursive_score);
+    const disc = Math.max(0, Math.min(rawDisc, maxDiscursive));
     const finalScore = Number((obj + disc).toFixed(2));
     const stId = patch.studentId !== undefined ? patch.studentId : r.student_id;
     const status = patch.status ?? r.status;
@@ -1493,7 +1495,9 @@ export async function updateSubmissionManual(
   );
   if (idx < 0) return null;
   const prev = state.submissions[idx]!;
-  const disc = patch.discursiveScore !== undefined ? patch.discursiveScore : prev.discursiveScore;
+  const maxDiscursive = Math.max(0, Number((prev.maxScore - prev.objectiveScore).toFixed(2)));
+  const rawDisc = patch.discursiveScore !== undefined ? patch.discursiveScore : prev.discursiveScore;
+  const disc = Math.max(0, Math.min(rawDisc, maxDiscursive));
   const finalScore = Number((prev.objectiveScore + disc).toFixed(2));
   const studentId = patch.studentId !== undefined ? patch.studentId : prev.studentId;
   const st = studentId ? state.students.find((s) => s.id === studentId) : undefined;

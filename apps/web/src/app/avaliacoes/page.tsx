@@ -157,7 +157,7 @@ export default function AvaliacoesPage() {
             value={inviteCode}
             onChange={(e) => setInviteCode(e.target.value)}
             placeholder="Código do grupo (ex: GRP-AB12CD)"
-            className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-52"
+            className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64"
           />
           <button
             type="submit"

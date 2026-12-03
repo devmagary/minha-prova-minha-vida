@@ -60,8 +60,11 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
     const totalMax = Number(
       variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
     );
+    const resolvedMaxScore = totalMax > 0 ? totalMax : omr.maxObjectiveScore;
     const objectiveScore = Number(omr.objectiveScore.toFixed(2));
-    const finalScore = Number((objectiveScore + discursiveScore).toFixed(2));
+    const maxDiscursive = Math.max(0, Number((resolvedMaxScore - objectiveScore).toFixed(2)));
+    const clampedDiscursive = Math.max(0, Math.min(discursiveScore, maxDiscursive));
+    const finalScore = Number((objectiveScore + clampedDiscursive).toFixed(2));
     const resolvedStudentId = studentIdOverride ?? variation.studentId ?? omr.student?.id ?? null;
 
     const submission = await upsertGradingSubmission({
@@ -75,9 +78,9 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       detectedAnswers: omr.questions,
       manualOverrides: {},
       objectiveScore,
-      discursiveScore,
+      discursiveScore: clampedDiscursive,
       finalScore,
-      maxScore: totalMax > 0 ? totalMax : omr.maxObjectiveScore,
+      maxScore: resolvedMaxScore,
       scanImageBase64: omr.annotatedImageBase64
         ? `data:image/jpeg;base64,${omr.annotatedImageBase64}`
         : null,

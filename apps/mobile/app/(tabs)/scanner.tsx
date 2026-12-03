@@ -458,6 +458,9 @@ export default function ScannerScreen() {
             <Text style={styles.modalTitle}>Identificar Aluno e Nota Discursiva</Text>
 
             <Text style={styles.modalLabel}>Nota das Questões Discursivas</Text>
+            <Text style={styles.modalHint}>
+              Preencha apenas se a prova tiver questões discursivas (abertas).
+            </Text>
             <TextInput
               value={discursiveText}
               onChangeText={setDiscursiveText}
@@ -704,7 +707,8 @@ const styles = StyleSheet.create({
     maxHeight: "80%",
   },
   modalTitle: { fontSize: 17, fontWeight: "800", color: "#0f172a", marginBottom: 12 },
-  modalLabel: { fontSize: 12, fontWeight: "700", color: "#475569", marginTop: 10, marginBottom: 6 },
+  modalLabel: { fontSize: 12, fontWeight: "700", color: "#475569", marginTop: 10, marginBottom: 4 },
+  modalHint: { fontSize: 11, color: "#64748b", marginBottom: 6 },
   modalInput: {
     borderWidth: 1,
     borderColor: "#cbd5e1",

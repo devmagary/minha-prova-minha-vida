@@ -45,7 +45,7 @@ export function RichTextEditor({
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [imageWidthPt, setImageWidthPt] = useState(220);
-  const [latexDraft, setLatexDraft] = useState("\\frac{a}{b}");
+  const [latexDraft, setLatexDraft] = useState("");
   const [imageStatus, setImageStatus] = useState<string | null>(null);
 
   const initialContent: RichTextDoc =
@@ -149,7 +149,7 @@ export function RichTextEditor({
               type="text"
               value={latexDraft}
               onChange={(e) => setLatexDraft(e.target.value)}
-              placeholder="Digite a fórmula"
+              placeholder="Fórmula (opcional)"
               className="text-xs border border-slate-300 rounded px-2 py-1 w-36 font-mono bg-white"
             />
             <button
@@ -165,7 +165,7 @@ export function RichTextEditor({
           <div className="h-5 w-px bg-slate-300 mx-1" />
 
           <div className="flex items-center gap-1.5">
-            <label className="text-[11px] text-slate-600">Largura:</label>
+            <label className="text-[11px] text-slate-600">Largura da imagem:</label>
             <input
               type="range"
               min={90}
@@ -181,7 +181,9 @@ export function RichTextEditor({
               }}
               className="w-20"
             />
-            <span className="text-[11px] font-mono text-slate-600">{imageWidthPt}pt</span>
+            <span className="text-[11px] font-mono text-slate-600">
+              {Math.round((imageWidthPt / 220) * 100)}%
+            </span>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -217,7 +219,8 @@ export function RichTextEditor({
             </button>
           ))}
           {latexDraft.trim() ? (
-            <span className="ml-auto text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-2 py-0.5">
+            <span className="ml-auto text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-2 py-0.5 inline-flex items-center gap-1">
+              <span>Prévia:</span>
               <MathPreview text={`$${latexDraft}$`} />
             </span>
           ) : null}
