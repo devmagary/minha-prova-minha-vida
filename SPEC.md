@@ -1,0 +1,91 @@
+Construa a refatoração evolutiva da plataforma **Minha Prova Minha Vida**, que rode em **Web (Next.js 14 App Router na Vercel Hobby), Mobile (Expo SDK 52 Android e iOS), Banco/Auth/Storage (Supabase Free / PostgreSQL 16) e Microserviço PDF+OMR (Python FastAPI + Typst + OpenCV + ZXing)**: preservar integralmente o núcleo funcional consolidado das Fases 0 a 5 (`@mpmv/core`, 5 modos de diagramação incluindo `0,5 cm`, Nota Alvo com cadeado, QR HMAC, leitura OMR via 4 fiduciais, fila offline SQLite e portal `/resultado` em 4 níveis), simplificar radicalmente a experiência de uso do professor com fluxos guiados, entregar os 14 itens P1–P4 do `RoadMap.md` e garantir operação sustentável em **escopo 100% gratuito** (Free Tier na nuvem + execução local nativa no Windows sem Docker obrigatório). Ele precisa atingir **0 falhas nos portões automatizados, 100% de acurácia OMR sob marca d'água e isolamento multi-professor estrito** e permitir **que qualquer professor autorizado ou cadastrado gratuitamente crie questões com LaTeX/imagens, monte provas em grupo ou individuais com cabeçalho em imagem, gere PDFs multipágina com PIN aleatório por prova, corrija via câmera Web/Mobile (online ou offline) e libere resultados controlados aos alunos sem custo de infraestrutura**.
+
+## PRIORIDADES (nesta ordem, quando entrarem em conflito)
+
+1. **Facilidade de uso:** UX guiada sem atrito (stepper no montador, barra LaTeX visual, autocompletar de matérias, colagem em massa de alunos, feedback claro de carregamento) e execução local em 1 comando (`npm run dev:local`).
+2. **Confiabilidade:** Precisão de 100% na leitura OMR mesmo com marca d'água horária e modo `0,5 cm`, paginação isolada por prova preservando duplex par, isolamento rigoroso por `owner_email` no RLS/repositório e integridade histórica ao editar/excluir provas ou alunos.
+3. **Custo zero (Free Tier):** Arquitetura 100% compatível com Vercel Hobby (`<= 4,5 MB` por payload), Supabase Free (`500 MB` DB / `1 GB` Storage), host Docker gratuito para `exam-engine` (Render/Koyeb/HF Spaces) e Expo Go/EAS Free, com travas anti-abuso comercial por conta.
+4. **Abrangência de recursos:** Conclusão integral das Ondas 1 a 4, incluindo cadastro aberto, recuperação de senha, Entrar com o Google sincronizado no Web e no Mobile Expo e elaboração de provas em grupo com privacidade padrão.
+
+## RESTRIÇÕES
+
+Tecnologia e dependências: `pnpm@9.15.4` + Turborepo em monorepo; `react@18.3.1` e `react-dom@18.3.1` fixados em `apps/web` (`next@14.2.28`) e `apps/mobile` (`expo@~52.0.38`, `react-native@0.76.7`); `@mpmv/core` em TypeScript puro (`zod`); `supabase/` em PostgreSQL 16 + RLS + Auth + Storage; `services/exam-engine` em Python 3.12+/3.14 + FastAPI + Typst + `opencv-python-headless` + `zxing-cpp` + `pypdf` + `pypdfium2`. Proibido introduzir serviços pagos (Redis pago, filas pagas, serviços de e-mail pagos ou geração por IA paga). Para Google OAuth no Mobile Expo, utilizar `expo-web-browser` / `expo-auth-session` com esquema `mpmv://auth/callback`.
+
+Origem de dados e recursos: Operação dual obrigatória — em nuvem Free Tier via Supabase Auth (E-mail/Senha + Google OAuth PKCE), PostgreSQL e Supabase Storage (`question-images`, `omr-scans`, `exam-pdfs`), e em ambiente local Windows sem Docker via `.venv` Python + fallback JSON/disco em `apps/web/.local-storage/`. Toda imagem enviada pelo usuário (cabeçalho ou questão) deve ser comprimida no cliente antes do upload para `<= 350 KB` (respeitando o limite de `4,5 MB` da Vercel Hobby e economizando cota de `1 GB` do Supabase Storage Free).
+
+Formato de entrega: Monorepo pronto para deploy gratuito (Vercel para `apps/web`, migrations `0001`–`0003` para Supabase Free, `services/exam-engine/Dockerfile` slim pronto para host gratuito e Expo Go/EAS Free para `apps/mobile`), comando único `npm run dev:local` na raiz iniciando `exam-engine` e `apps/web` juntos no Windows, pasta auxiliar `trabalho/` adicionada ao `.gitignore`, commits atômicos em PT-BR Conventional Commits na branch `main` e `AGENTS.md` atualizado abaixo de `24.000` bytes. Informe tamanho máximo de imagens comprimidas em KB, contagem de rotas compiladas no Next.js, latência de compilação PDF/preview/OMR e tamanho em bytes do `AGENTS.md`.
+
+Engenharia e runtime: `apps/web/src/middleware.ts` roda em Edge Runtime e deve validar a assinatura HMAC-SHA256 do cookie `mpmv_session` exclusivamente via `crypto.subtle` (proibido importar `node:crypto`). Todas as consultas em `apps/web/src/lib/store.ts` e políticas RLS em `supabase/migrations/0003_*.sql` devem aplicar filtro estrito por `owner_email` (ou vínculo explícito de grupo). `services/exam-engine/app/pdf/omr_geometry.py` permanece como fonte única de coordenadas entre PDF e OMR. Chamadas Web/Mobile ao `exam-engine` devem tratar cold start de hosts gratuitos com timeout adequado, retry automático idempotente e mensagem de estado amigável (`"Acordando motor PDF..."`).
+
+Originalidade e referências: Usar `AGENTS.md`, `RoadMap.md` e `HANDOFF.md` como referências arquiteturais e de governança internas; manter `trabalho/`, `.local-storage/` e `.env` fora do Git; não copiar assets ou códigos proprietários de terceiros.
+
+## ALVO
+
+Ambiente alvo: Produção gratuita em nuvem (Vercel Hobby + Supabase Free + container Docker gratuito para `exam-engine` + Expo Android/iOS) e desenvolvimento/verificação local nativa no Windows 11 (`NT 10.0.26300.0`, Node `v24.19.0`, npm `12.1.0`, `pnpm@9.15.4` local, Python `.venv` `3.14.7`, Git `2.55.0`, sem Docker CLI local).
+
+Metas mensuráveis (SLA): Em instância quente / execução local: compilação PDF de 1 variação `< 1,5 s`; preview multipágina de até 6 páginas `< 3,0 s`; leitura e correção OMR `< 1,2 s` por foto com `100%` de acurácia E2E sob rotação de `4°`, perspectiva, ruído gaussiano e marca d'água horária; payload de imagem comprimida no cliente `<= 350 KB`; `0` erros em `npm run typecheck`, `npm run test`, `pytest` e `next build`. Durante o cenário roteirizado de verificação ponta a ponta (upload de cabeçalho em imagem, compilação com marca d'água + multi-variação, preview multipágina, leitura OMR E2E e chamadas caixa-preta de isolamento multi-professor, PIN por prova e cotas anti-abuso).
+
+## ESPECIFICAÇÃO
+
+Núcleo funcional:
+
+1. **Onda 1 — UX Guiada e Ganhos Rápidos (P1):**
+   - **Montador Guiado (Stepper):** Refatorar `apps/web/src/app/avaliacoes/[id]/page.tsx` em fluxo passo a passo (`1. Questões` → `2. Notas e Cadeado` → `3. Cabeçalho e Layout` → `4. Preview e PDF`) com salvamento automático/indicador de status claro e acesso direto entre etapas.
+   - **Cabeçalho em Imagem:** Upload, compressão cliente `<= 350 KB`, miniatura de preview e botão de remover vinculados a `headerConfig.customHeaderBase64` em `/avaliacoes/[id]` e `/so-gabarito` (`apps/web/src/app/api/answer-sheets/generate/route.ts`).
+   - **Barra LaTeX Visual e Autocomplete de Matérias:** Paleta de botões em `RichTextEditor.tsx` inserindo templates válidos (`\frac{}{}`, `\sqrt{}`, `^{}`, `_{}`, `\sum`, `\int`, `\alpha`, `\beta`, matrizes) 100% compatíveis com `latex_to_typst_math` em `richtext_to_typst.py`; autocompletar de `subjects` já cadastradas no banco em `/questoes`.
+   - **Colagem em Massa de Alunos e Presets no Só Gabarito:** Caixa de colagem rápida em texto tabular (TSV, vírgula ou `;`) em `/turmas` com pré-visualização antes do `POST /api/classes/[id]/students`; seletor de presets (incluindo `ultra_compact` `0,5 cm` e clássicos) e modo nominal/avulso em `/so-gabarito`.
+
+2. **Onda 2 — Operações de Dados, PDF Avançado e Proteção Anti-Abuso (P2):**
+   - **Exclusão de Prova e Edição de Turma/Aluno/PIN:** Implementar `DELETE /api/exams/[id]` com modal de confirmação preservando `print_jobs` e notas já corrigidas; implementar `PATCH` e `DELETE` em turmas (`/api/classes/[id]`) e alunos (`/api/classes/[id]/students/[studentId]`) com arquivamento lógico quando houver `grading_submissions` vinculadas e validação de unicidade de matrícula.
+   - **Total de Páginas por Prova e Preview Multipágina:** Ajustar `_page_preamble` e compilação em `services/exam-engine/app/pdf/typst_builder.py` para exibir `Página X de Y` isolada por variação de prova (mantendo `#pagebreak(to: "odd")` do modo duplex); estender `/v1/pdf/preview` em `main.py` para suportar `?output=json` retornando array de páginas PNG (até 6 páginas por chamada) mantendo retrocompatibilidade estrita de `?output=png` binário, e atualizar o modal de preview em `/avaliacoes/[id]` com navegação entre páginas.
+   - **Proteção Anti-Abuso e Marca d'Água Horária:** Adicionar marca d'água translúcida horária + selo discreto `"Uso Educacional Gratuito"` no `typst_builder.py` (ativada em modo demonstração/não verificado ou via flag `EXAM_WATERMARK_MODE`, posicionada fora da caixa do bloco OMR para não interferir nos 4 fiduciais/bolhas) e cotas gratuitas por hora/dia por conta (`free_tier_usage`) no Next.js para impedir uso comercial em massa automatizado.
+
+3. **Onda 3 — Endurecimento Edge e PIN Aleatório por Prova (P3):**
+   - **HMAC Real no Middleware Edge:** Implementar verificação criptográfica HMAC-SHA256 do cookie `mpmv_session` usando Web Crypto `crypto.subtle` em `apps/web/src/middleware.ts`.
+   - **PIN Aleatório por Prova:** Migration `0003` adicionando `variation_pin` (4 a 6 dígitos alfanuméricos aleatórios) em `print_variations`, geração automática em `/api/exams/[id]/generate` e `/api/answer-sheets/generate`, exibição/exportação CSV-XLSX para o professor em `/correcoes/[jobId]` e suporte na RPC `get_controlled_student_result` e `/api/public/result` com fallback para `students.lookup_pin` em lotes antigos.
+
+4. **Onda 4 — Multi-Professor, Google OAuth Web+Mobile e Provas em Grupo (P4):**
+   - **Isolamento Estrito Multi-Professor:** Atualizar `supabase/migrations/0003_*.sql` substituindo policies globais por políticas RLS baseadas em `owner_email = lower(auth.jwt() ->> 'email')` em todas as tabelas; atualizar todas as funções de `apps/web/src/lib/store.ts` (SQL e JSON local) para exigir e filtrar por `ownerEmail`.
+   - **Autenticação Completa Web (`/login`):** Remover o link `"É aluno? Consultar resultado da prova"` da tela `/login` (mantendo `/resultado` acessível por URL direta e QR Code); disponibilizar abas `Entrar`, `Criar Conta` e `Recuperar Senha` + botão `Entrar com o Google` via Supabase Auth PKCE (`/auth/callback`), mantendo modo local funcional quando `LOCAL_DEV_MODE=true`.
+   - **Sincronização Imediata no Mobile Expo (`apps/mobile`):** Atualizar `app/(auth)/login.tsx`, `src/lib/api.ts` e `src/lib/settings.ts` para suportar login unificado, recuperação de senha e `Entrar com o Google` via `expo-web-browser`/`expo-auth-session` (`mpmv://auth/callback`) trocando para sessão autenticada compatível com Bearer/Supabase JWT sem quebrar a fila offline SQLite.
+   - **Provas em Grupo de Professores:** Adicionar identificador compartilhável de grupo (`group_invite_code` e tabela `exam_collaborators`), filtro `"Minhas / Em Grupo"` em `/avaliacoes` e `/questoes`, e trava de **privacidade padrão** garantindo que questões individuais de colegas permaneçam ocultas para outros professores do grupo até que o criador ative explicitamente o compartilhamento.
+
+Comportamento e regras: Todas as operações mutáveis exigem sessão válida de professor autenticado (`401`/`403` para não autenticados ou acesso a recursos de outro `owner_email`); `/resultado` e `/api/public/result` permanecem públicos sem conta de aluno respeitando os 4 níveis (`private`, `score_only`, `score_and_key`, `public_key`), agendamento `release_at` e credencial (`enrollment_code`, `students.lookup_pin` ou `print_variations.variation_pin`).
+
+Qualidade e acabamento: Interface Web em PT-BR limpa e consistente com feedback visual imediato de autosave, erros inline claros, estado de carregamento ao acordar o motor PDF, confirmação explícita antes de exclusões e navegação fluida por teclado/tabs no Mobile.
+
+Robustez e casos de borda:
+- **Invariante 1 (OMR):** Leitura OMR deve atingir 100% de precisão mesmo com marca d'água horária e modo `0,5 cm` (e 1/2/4 cartões no Só Gabarito).
+- **Invariante 2 (Isolamento):** Professor A nunca pode ler, editar, gerar ou excluir questões, turmas, alunos, provas ou lotes de Professor B (exceto prova explicitamente compartilhada em grupo, respeitando questões ocultas por padrão).
+- **Invariante 3 (Paginação e Duplex):** Número de páginas reiniciado por variação nunca pode deslocar páginas pares do modo `duplex`.
+- **Invariante 4 (Preview Retrocompatível):** `?output=png` continua retornando `image/png` da página 1; `?output=json` retorna todas as páginas até o teto configurado sem travar o cliente.
+- **Invariante 5 (Integridade na Exclusão):** Excluir uma prova ou arquivar um aluno nunca pode quebrar a consulta de lotes já aplicados ou notas já corrigidas.
+
+Limites do escopo: Não incluir geração de questões por IA, sistema de créditos/cobrança ou aplicação online de prova pelos alunos nesta refatoração.
+
+## INTERFACES E INTERAÇÃO
+
+- **Web (`apps/web`):** Rotas `/login` (Entrar / Criar Conta / Recuperar Senha / Google, sem link de aluno), `/auth/callback`, `/questoes` (paleta LaTeX + autocomplete de matérias + filtro Minhas/Grupo), `/turmas` (editar/excluir turma e aluno + colagem em massa), `/avaliacoes` (excluir prova + filtro grupo), `/avaliacoes/[id]` (stepper 4 etapas + upload imagem cabeçalho + preview multipágina + marca d'água/grupo), `/so-gabarito` (cabeçalho imagem + presets incluindo `0,5 cm`), `/correcoes/[jobId]` (visualização/exportação de `variation_pin` por variação) e `/resultado` (inalterado na URL pública, aceitando `variation_pin`).
+- **APIs Web (`apps/web/src/app/api/**`):** `POST /api/auth/register`, `POST /api/auth/reset-password`, `DELETE /api/exams/[id]`, `PATCH|DELETE /api/classes/[id]`, `PATCH|DELETE /api/classes/[id]/students/[studentId]`, `POST|PATCH /api/exams/[id]/collaborators` e atualização de `/api/exams/[id]/generate`, `/api/answer-sheets/generate`, `/api/public/result` e cota anti-abuso.
+- **Exam Engine (`services/exam-engine`):** `POST /v1/pdf/compile`, `POST /v1/pdf/preview?output=png|json`, `POST /v1/pdf/answer-sheets`, `POST /v1/omr/grade`, com suporte a `watermarkMode` / `watermarkTimestamp` e `pageNumberingPerVariation`.
+- **Mobile (`apps/mobile`):** `app/(auth)/login.tsx` com E-mail/Senha, Recuperar Senha e `Entrar com o Google` via `mpmv://auth/callback`, preservando scanner OMR, fila SQLite offline e abas `Scanner`, `Fila Offline`, `Provas` e `Config`.
+- **CLI Local:** `npm run dev:local` na raiz iniciando simultaneamente `exam-engine` (`.venv\Scripts\uvicorn.exe`) e `apps/web` (`next dev`).
+
+## VERIFICAÇÃO
+
+## Crítico independente: um subagente separado, novo a cada rodada, que vê SÓ capturas de tela da interface Web refatorada, PDFs compilados (cabeçalho em imagem, paginação por prova, marca d'água horária e Só Gabarito), recorte OMR anotado e transcrições HTTP caixa-preta de isolamento multi-professor/PIN/cotas e guia/rubrica de UX e segurança em `SPEC.md`, nunca o seu código nem o seu raciocínio. Ele recebe a lista de arquivos e a escala de severidade abaixo, e mais nada: nenhuma explicação sua sobre o que é de propósito. Entregue a ele o pacote em `trabalho/critico-rodada-N/` contendo screenshots das telas Web (`/login`, `/questoes`, `/turmas`, `/avaliacoes/[id]` em cada etapa do stepper, `/so-gabarito`, `/correcoes/[jobId]`, `/resultado`), PDFs gerados reais, imagem do recorte OMR após homografia e logs HTTP caixa-preta. Ele compara contra a referência/rubrica e devolve defeitos concretos, em ordem de prioridade. Escala: "grave" é falha de segurança/isolamento entre professores, erro de cálculo/leitura OMR, quebra de PDF/duplex/preview, crash de tela ou fluxo quebrado; "médio" é atrito de usabilidade no fluxo guiado, inconsistência visual relevante, falta de feedback de erro/loading ou borda mal tratada; "menor" é polimento estético leve ou microcopy. Itere até ele não apontar nada acima de "menor".
+
+## Desempenho e métricas: executar benchmark automatizado local gravando tempos e tamanhos no relatório `trabalho/relatorio-verificacao.md`. Informe latência média, p99 e máxima para compilação PDF de 1 variação, preview multipágina (até 6 páginas) e leitura OMR por foto; taxa de acurácia OMR (exigido 100% com marca d'água horária + rotação 4°); tamanho máximo em KB das imagens comprimidas (exigido `<= 350 KB`); contagem exata de testes aprovados no Vitest, Pytest, Typecheck e rotas compiladas no `next build`; e resultado dos testes caixa-preta de isolamento multi-professor, PIN por variação e cotas anti-abuso.
+
+Testes funcionais:
+1. `npm run typecheck` (exit `0` em `@mpmv/core`, `@mpmv/web` e `@mpmv/mobile`).
+2. `npm run test` (Vitest 100% aprovado no `@mpmv/core`).
+3. `services\exam-engine\.venv\Scripts\pytest.exe services\exam-engine\tests -v` (100% aprovado incluindo cabeçalho em imagem, paginação isolada por variação, preview multipágina JSON, marca d'água horária e `test_omr_e2e.py` com 100% de acurácia).
+4. `.\node_modules\.bin\pnpm.cmd --filter @mpmv/web build` (exit `0` sem erros Edge/SSR/TypeScript).
+5. Script E2E caixa-preta validando registro/login, isolamento entre Professor A e Professor B, grupos com privacidade padrão, `variation_pin` em `/api/public/result`, cotas anti-abuso e `npm run dev:local`.
+
+PRONTO QUANDO: as três verificações passarem (Crítico independente sem achados acima de `"menor"`, Desempenho e métricas dentro dos SLAs e Testes funcionais 100% aprovados). Entregue todos os commits atômicos em PT-BR na branch `main` (working tree limpo), `AGENTS.md` atualizado abaixo de `24.000` bytes, `RoadMap.md` e `HANDOFF.md` atualizados, `trabalho/relatorio-verificacao.md` e o pacote final aprovado do crítico.
+
+AMBIENTE
+
+SO Windows 11 (`NT 10.0.26300.0`), Node `v24.19.0`, npm `12.1.0`, `pnpm@9.15.4` local (`.\node_modules\.bin\pnpm.cmd`), Python `.venv` `3.14.7` (`services\exam-engine\.venv\Scripts\pytest.exe` e `uvicorn.exe`), Git `2.55.0`, sem Docker CLI local; instalações npm no Windows devem usar `.\node_modules\.bin\pnpm.cmd install` fora do sandbox e comandos de teste/build rodam no sandbox. Guarde scripts, evidências e pacotes do crítico em `trabalho/`, dentro desta pasta (ignorada no `.gitignore`).
