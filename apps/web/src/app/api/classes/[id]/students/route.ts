@@ -6,9 +6,16 @@ import { listStudentsByClass, upsertStudentsBulk } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
 function extractField(row: Record<string, unknown>, candidates: string[]): string {
-  for (const key of Object.keys(row)) {
+  const keys = Object.keys(row);
+  for (const key of keys) {
     const norm = key.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
-    if (candidates.some((c) => norm === c || norm.includes(c))) {
+    if (candidates.some((c) => norm === c)) {
+      return String(row[key] ?? "").trim();
+    }
+  }
+  for (const key of keys) {
+    const norm = key.trim().toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+    if (candidates.some((c) => norm.includes(c))) {
       return String(row[key] ?? "").trim();
     }
   }
@@ -46,9 +53,18 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       const sheet = workbook.Sheets[firstSheetName]!;
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
       for (const row of rows) {
-        const enrollmentCode = extractField(row, ["matricula", "enrollment", "codigo", "ra", "id"]);
-        const fullName = extractField(row, ["nome", "name", "aluno", "estudante"]);
+        let enrollmentCode = extractField(row, ["matricula", "enrollment", "codigo", "ra", "id"]);
+        let fullName = extractField(row, ["nome", "name", "aluno", "estudante"]);
         const lookupPin = extractField(row, ["pin", "senha", "token"]);
+        if (
+          /[a-zA-ZÀ-ÿ]/.test(enrollmentCode) &&
+          !/^\d+$/.test(enrollmentCode) &&
+          /^\d[\d.\-/]*$/.test(fullName)
+        ) {
+          const tmp = enrollmentCode;
+          enrollmentCode = fullName;
+          fullName = tmp;
+        }
         if (enrollmentCode && fullName) {
           entries.push({ enrollmentCode, fullName, lookupPin: lookupPin || null });
         }

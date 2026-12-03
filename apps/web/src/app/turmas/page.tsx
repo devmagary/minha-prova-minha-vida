@@ -43,16 +43,29 @@ export default function TurmasPage() {
       if (!line) continue;
       const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
       const parts = line.split(sep).map((p) => p.trim());
-      const enrollmentCode = parts[0] || "";
-      const fullName = parts[1] || "";
+      let enrollmentCode = parts[0] || "";
+      let fullName = parts[1] || "";
       const lookupPin = parts[2] || undefined;
       if (!enrollmentCode || !fullName) continue;
       // Ignora linha de cabecalho comum
+      const p0Low = enrollmentCode.toLowerCase();
+      const p1Low = fullName.toLowerCase();
       if (
-        enrollmentCode.toLowerCase().includes("matricula") ||
-        enrollmentCode.toLowerCase() === "matrícula"
+        p0Low.includes("matricula") ||
+        p0Low === "matrícula" ||
+        p1Low.includes("matricula") ||
+        p1Low === "matrícula" ||
+        (p0Low.includes("nome") && p1Low.includes("matr"))
       ) {
         continue;
+      }
+      // Autodetecta ordem invertida (ex: "ANDRESSA CARDOSO SERRA\t202630860139")
+      const looksLikeCode = (v: string) => /^\d[\d.\-/]*$/.test(v);
+      const looksLikeName = (v: string) => /[a-zA-ZÀ-ÿ]/.test(v) && !/^\d+$/.test(v);
+      if (looksLikeName(enrollmentCode) && looksLikeCode(fullName)) {
+        const tmp = enrollmentCode;
+        enrollmentCode = fullName;
+        fullName = tmp;
       }
       const key = enrollmentCode.toLowerCase();
       let status: "novo" | "atualiza" | "duplicado_lote" = "novo";

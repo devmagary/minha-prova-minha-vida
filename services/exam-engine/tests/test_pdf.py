@@ -220,3 +220,37 @@ def test_per_variation_page_numbering_watermark_and_multipage_preview():
     assert body["pageCount"] >= 1
     assert body["renderedPages"] == len(body["pages"])
     assert body["pages"][0].startswith("data:image/png;base64,")
+
+
+def test_pdf_header_formatting_student_name_enrollment_and_items():
+    """Valida visualizacao, formatacao do cabecalho nominal (Aluno/Matricula), itens e verso em branco."""
+    req = _make_request(preset="standard_2col", duplex=True, variations_count=1)
+    req.variations[0].student = StudentInfoModel(
+        id="st-nominal",
+        code="202630860139",
+        name="ANDRESSA CARDOSO SERRA",
+    )
+    pdf_bytes, pages = compile_exam_pdf(req)
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    assert pages == len(reader.pages)
+    assert pages % 2 == 0  # duplex gera numero par de paginas
+
+    p1_text = reader.pages[0].extract_text() or ""
+    assert "Aluno(a): ANDRESSA CARDOSO SERRA" in p1_text
+    assert "Matrícula: 202630860139" in p1_text
+    assert "Aluno(a): 202630860139" not in p1_text
+    assert "Q.1" in p1_text
+    assert "Q.2" in p1_text
+    assert "Q.3" in p1_text
+
+    # Verso em branco nao deve conter nenhum texto impresso
+    if pages >= 2:
+        verso_text = (reader.pages[-1].extract_text() or "").strip()
+        assert verso_text == ""
+
+    # Verifica renderizacao visual PNG da pagina 1 via endpoint de preview
+    client = TestClient(app)
+    resp = client.post("/v1/pdf/preview?output=png", json=req.model_dump())
+    assert resp.status_code == 200
+    assert resp.content[:4] == b"\x89PNG"
+    assert len(resp.content) > 5000

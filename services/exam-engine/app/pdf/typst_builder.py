@@ -145,8 +145,9 @@ def _build_header_typst(
   #text(size: 0.92em)[{inst_part}*{escape_typst_text(exam_title)}*{disc_part}{prof_part} #h(1fr) *{t["score"]}: {total_score:.2f}*]
   #v(0.25em)
   #grid(
-    columns: (1fr, auto, auto, auto),
-    column-gutter: 6pt,
+    columns: (1fr, auto),
+    column-gutter: 8pt,
+    row-gutter: 3pt,
     [*{t["student"]}:* {student_val}],
     [*{t["enrollment"]}:* {code_val}],
     [*{t["class"]}:* {class_val}],
@@ -188,8 +189,9 @@ def _build_header_typst(
   )
   #v(0.45em)
   #grid(
-    columns: (1fr, auto, auto, auto),
-    column-gutter: 8pt,
+    columns: (1fr, auto),
+    column-gutter: 10pt,
+    row-gutter: 4pt,
     [*{t["student"]}:* {student_val}],
     [*{t["enrollment"]}:* {code_val}],
     [*{t["class"]}:* {class_val}],
