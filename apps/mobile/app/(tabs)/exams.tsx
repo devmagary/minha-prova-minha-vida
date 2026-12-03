@@ -111,6 +111,7 @@ export default function ExamsTabScreen() {
           value={search}
           onChangeText={setSearch}
           placeholder="Buscar por título ou código do lote..."
+          placeholderTextColor="#94a3b8"
           style={styles.searchInput}
         />
       </View>
@@ -149,7 +150,9 @@ export default function ExamsTabScreen() {
               </View>
               <Text style={styles.title}>{item.title}</Text>
               <Text style={styles.meta}>
-                {item.totalVariations} variações · {item.submissionCount} corrigidas
+                {item.totalVariations}{" "}
+                {item.totalVariations === 1 ? "variação" : "variações"} · {item.submissionCount}{" "}
+                {item.submissionCount === 1 ? "corrigida" : "corrigidas"}
               </Text>
               <View style={styles.segmentRow}>
                 {LEVELS.map((lvl) => {
@@ -234,8 +237,8 @@ const styles = StyleSheet.create({
   jobCode: { fontSize: 12, fontWeight: "800", color: "#4f46e5" },
   pinToggleBtn: {
     backgroundColor: "#eef2ff",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 8,
   },
   pinToggleText: { fontSize: 11, fontWeight: "700", color: "#4338ca" },

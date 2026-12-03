@@ -94,6 +94,8 @@ let syncInFlight = false;
 
 export async function syncPendingScans(): Promise<{ synced: number; failed: number }> {
   if (syncInFlight) return { synced: 0, failed: 0 };
+  const webOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  if (webOffline) return { synced: 0, failed: 0 };
   const net = await NetInfo.fetch();
   if (net.isConnected === false) return { synced: 0, failed: 0 };
 

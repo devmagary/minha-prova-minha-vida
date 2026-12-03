@@ -78,6 +78,8 @@ export default function ConfigScreen() {
           onChangeText={setApiBaseUrl}
           autoCapitalize="none"
           keyboardType="url"
+          placeholder="http://localhost:3000"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
 
@@ -87,6 +89,8 @@ export default function ConfigScreen() {
           onChangeText={setQrHmacSecret}
           autoCapitalize="none"
           secureTextEntry
+          placeholder="Segredo compartilhado com o servidor"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
 

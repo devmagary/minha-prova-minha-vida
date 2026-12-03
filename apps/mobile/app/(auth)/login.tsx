@@ -11,24 +11,13 @@ import {
 } from "react-native";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
+import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { loginTeacher, registerTeacher, requestPasswordReset } from "@/lib/api";
+import { extractTokenFromCallback } from "@/lib/authCallback";
 import { loadAppSettings, saveAppSettings } from "@/lib/settings";
 
 type AuthTab = "login" | "register" | "reset";
-
-function extractTokenFromCallback(url: string): { accessToken: string | null; email: string | null } {
-  const normalized = url.replace("#", "?");
-  try {
-    const parsed = new URL(normalized);
-    const accessToken =
-      parsed.searchParams.get("access_token") || parsed.searchParams.get("token");
-    const email = parsed.searchParams.get("email");
-    return { accessToken, email };
-  } catch {
-    return { accessToken: null, email: null };
-  }
-}
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -39,6 +28,7 @@ export default function LoginScreen() {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
@@ -199,6 +189,7 @@ export default function LoginScreen() {
           keyboardType="url"
           style={styles.input}
           placeholder="http://192.168.0.10:3000"
+          placeholderTextColor="#94a3b8"
         />
 
         {tab === "register" ? (
@@ -209,6 +200,7 @@ export default function LoginScreen() {
               onChangeText={setDisplayName}
               style={styles.input}
               placeholder="Prof. Ana Paula"
+              placeholderTextColor="#94a3b8"
             />
           </>
         ) : null}
@@ -221,18 +213,33 @@ export default function LoginScreen() {
           keyboardType="email-address"
           style={styles.input}
           placeholder="professor@escola.edu.br"
+          placeholderTextColor="#94a3b8"
         />
 
         <Text style={styles.label}>
           {tab === "reset" ? "Nova Senha (modo local)" : "Senha"}
         </Text>
-        <TextInput
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          style={styles.input}
-          placeholder={tab === "register" ? "Mínimo 6 caracteres" : "Senha de acesso"}
-        />
+        <View style={styles.passwordWrap}>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            style={styles.passwordInput}
+            placeholder={tab === "register" ? "Mínimo 6 caracteres" : "Senha de acesso"}
+            placeholderTextColor="#94a3b8"
+          />
+          <Pressable
+            onPress={() => setShowPassword((v) => !v)}
+            style={styles.eyeBtn}
+            accessibilityLabel={showPassword ? "Ocultar senha" : "Mostrar senha"}
+          >
+            <Ionicons
+              name={showPassword ? "eye-off-outline" : "eye-outline"}
+              size={20}
+              color="#64748b"
+            />
+          </Pressable>
+        </View>
 
         {errorMsg ? <Text style={styles.error}>{errorMsg}</Text> : null}
         {infoMsg ? <Text style={styles.info}>{infoMsg}</Text> : null}
@@ -338,6 +345,24 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: "#0f172a",
+  },
+  passwordWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#cbd5e1",
+    borderRadius: 10,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0f172a",
+  },
+  eyeBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   error: {
     marginTop: 12,

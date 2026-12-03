@@ -42,6 +42,28 @@ export async function setConfigEntry(key: string, value: string): Promise<void> 
 }
 
 export async function persistQueuePhoto(tempUri: string): Promise<string> {
+  if (
+    tempUri.startsWith("blob:") &&
+    typeof fetch !== "undefined" &&
+    typeof FileReader !== "undefined"
+  ) {
+    try {
+      const res = await fetch(tempUri);
+      const blob = await res.blob();
+      const dataUri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () =>
+          typeof reader.result === "string"
+            ? resolve(reader.result)
+            : reject(new Error("Falha ao serializar imagem local."));
+        reader.onerror = () => reject(new Error("Erro ao ler blob da imagem."));
+        reader.readAsDataURL(blob);
+      });
+      return dataUri;
+    } catch {
+      return tempUri;
+    }
+  }
   return tempUri;
 }
 

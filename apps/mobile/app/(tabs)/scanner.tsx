@@ -20,7 +20,7 @@ import {
   type CameraViewProps,
 } from "expo-camera";
 import NetInfo from "@react-native-community/netinfo";
-import { decodeAndVerifyQrPayload, type QrExamPayload } from "@mpmv/core";
+import type { QrExamPayload } from "@mpmv/core";
 import {
   fetchJobStudents,
   fetchJobs,
@@ -31,6 +31,7 @@ import {
 } from "@/lib/api";
 import { compressOmrPhoto } from "@/lib/imageCompression";
 import { enqueueOfflineScan } from "@/lib/offlineQueue";
+import { evaluateScannedQr } from "@/lib/scannerQr";
 import { loadAppSettings } from "@/lib/settings";
 
 const TypedCameraView = CameraView as unknown as React.ComponentType<
@@ -81,32 +82,52 @@ export default function ScannerScreen() {
   useEffect(() => {
     void loadInitialData();
     const unsub = NetInfo.addEventListener((state) => {
-      setIsOnline(state.isConnected !== false);
+      const webOffline = Platform.OS === "web" && typeof navigator !== "undefined" && !navigator.onLine;
+      setIsOnline(state.isConnected !== false && !webOffline);
     });
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const syncWebNet = () => setIsOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+      syncWebNet();
+      window.addEventListener("online", syncWebNet);
+      window.addEventListener("offline", syncWebNet);
+      return () => {
+        unsub();
+        window.removeEventListener("online", syncWebNet);
+        window.removeEventListener("offline", syncWebNet);
+      };
+    }
     return () => unsub();
   }, [loadInitialData]);
 
+  useEffect(() => {
+    const code = selectedJobCode.trim();
+    if (!code || !isOnline) return;
+    void fetchJobStudents(code)
+      .then(setStudents)
+      .catch(() => {});
+  }, [selectedJobCode, isOnline]);
+
   function handleBarcodeScanned(result: BarcodeScanningResult) {
-    if (!result.data || result.data === qrRaw) return;
-    setQrRaw(result.data);
+    const outcome = evaluateScannedQr(result.data, qrRaw, qrSecret);
+    if (outcome.status === "ignored") return;
+    setQrRaw(outcome.raw);
     setQrError(null);
 
-    const decoded = decodeAndVerifyQrPayload(result.data, qrSecret);
-    if (!decoded.valid) {
+    if (outcome.status === "invalid") {
       setQrPayload(null);
-      setQrError(`QR inválido (${decoded.reason})`);
+      setQrError(`QR inválido (${outcome.reason})`);
       return;
     }
 
-    setQrPayload(decoded.payload);
-    setSelectedJobCode(decoded.payload.jc);
-    setSelectedStudentId(decoded.payload.st?.id ?? null);
+    setQrPayload(outcome.payload);
+    setSelectedJobCode(outcome.payload.jc);
+    setSelectedStudentId(outcome.payload.st?.id ?? null);
     setLastResultSummary(null);
     setLastSubmissionId(null);
     setAnnotatedCropUri(null);
 
-    if (isOnline && !decoded.payload.st) {
-      void fetchJobStudents(decoded.payload.jc)
+    if (isOnline && !outcome.payload.st) {
+      void fetchJobStudents(outcome.payload.jc)
         .then(setStudents)
         .catch(() => setStudents([]));
     }
@@ -126,8 +147,11 @@ export default function ScannerScreen() {
       const compressed = await compressOmrPhoto(rawUri);
       setLastCompressedKb(compressed.sizeKb);
       const discScore = Number(discursiveText.replace(",", ".")) || 0;
+      const offlineNow =
+        !isOnline ||
+        (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.onLine === false);
 
-      if (!isOnline) {
+      if (offlineNow) {
         await enqueueOfflineScan({
           photoUri: compressed.uri,
           qrRaw: qrRaw || "",
@@ -157,7 +181,7 @@ export default function ScannerScreen() {
           : res.submission.scanImageBase64 || null;
         setAnnotatedCropUri(cropB64);
         setLastResultSummary(
-          `Corrigida (${res.submission.variationCode}) · Obj: ${res.submission.objectiveScore.toFixed(2)} · Disc: ${res.submission.discursiveScore.toFixed(2)} · Final: ${res.submission.finalScore.toFixed(2)} / ${res.submission.maxScore.toFixed(2)}`,
+          `Corrigida (${res.submission.variationCode}) · Obj: ${res.submission.objectiveScore.toFixed(2)} · Disc: ${res.submission.discursiveScore.toFixed(2)} · Final:\u00A0${res.submission.finalScore.toFixed(2)}/${res.submission.maxScore.toFixed(2)}`,
         );
         if (students.length === 0) {
           void fetchJobStudents(effectiveJobCode).then(setStudents).catch(() => {});
@@ -319,18 +343,25 @@ export default function ScannerScreen() {
                     onPress={() => setSelectedJobCode(j.publicJobCode)}
                     style={[styles.jobChip, active && styles.jobChipActive]}
                   >
-                    <Text style={[styles.jobChipText, active && styles.jobChipTextActive]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.jobChipText, active && styles.jobChipTextActive]}
+                    >
                       {j.publicJobCode} · {j.title}
                     </Text>
                   </Pressable>
                 );
               })}
             </ScrollView>
+            {jobs.length > 1 ? (
+              <Text style={styles.scrollHint}>Deslize horizontalmente para ver outros lotes</Text>
+            ) : null}
             <TextInput
               value={selectedJobCode}
               onChangeText={setSelectedJobCode}
               autoCapitalize="characters"
               placeholder="Código do lote (ex: MP-A1B2C3)"
+              placeholderTextColor="#94a3b8"
               style={styles.jobCodeInput}
             />
           </View>
@@ -429,6 +460,7 @@ export default function ScannerScreen() {
               keyboardType="decimal-pad"
               style={styles.modalInput}
               placeholder="0.00"
+              placeholderTextColor="#94a3b8"
             />
 
             <Text style={styles.modalLabel}>Vincular Aluno (Prova Avulsa)</Text>
@@ -522,6 +554,7 @@ const styles = StyleSheet.create({
   webFallbackBox: {
     flexGrow: 1,
     padding: 16,
+    paddingBottom: 24,
     backgroundColor: "#f8fafc",
   },
   fallbackCard: {
@@ -551,10 +584,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#cbd5e1",
     marginRight: 8,
+    maxWidth: 230,
   },
   jobChipActive: { backgroundColor: "#4f46e5", borderColor: "#4f46e5" },
   jobChipText: { fontSize: 11, fontWeight: "700", color: "#334155" },
   jobChipTextActive: { color: "#ffffff" },
+  scrollHint: {
+    alignSelf: "flex-start",
+    fontSize: 11,
+    color: "#64748b",
+  },
   jobCodeInput: {
     alignSelf: "stretch",
     borderWidth: 1,
@@ -575,7 +614,7 @@ const styles = StyleSheet.create({
     borderColor: "#cbd5e1",
   },
   cropTitle: { fontSize: 12, fontWeight: "700", color: "#0f172a", marginBottom: 8 },
-  cropImage: { width: "100%", height: 220, borderRadius: 8, backgroundColor: "#f1f5f9" },
+  cropImage: { width: "100%", height: 185, borderRadius: 8, backgroundColor: "#f1f5f9" },
   cropThumbNative: { width: "100%", height: 110, borderRadius: 8, backgroundColor: "#1e293b" },
   bottomPanel: {
     backgroundColor: "#0f172a",
@@ -610,6 +649,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 6,
     backgroundColor: "#334155",
+    borderWidth: 1,
+    borderColor: "#475569",
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 12,
@@ -635,7 +676,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   primaryBtnText: { color: "#ffffff", fontWeight: "700", fontSize: 13 },
-  disabled: { opacity: 0.45 },
+  disabled: { opacity: 0.62 },
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(15,23,42,0.72)",
