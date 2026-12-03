@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as SQLite from "expo-sqlite";
 
 export interface AppSettings {
@@ -7,11 +8,15 @@ export interface AppSettings {
   qrHmacSecret: string;
 }
 
+const WEB_STORAGE_KEY = "mpmv_mobile_settings_v1";
+
 const DEFAULT_SETTINGS: AppSettings = {
-  apiBaseUrl:
-    (process.env.EXPO_PUBLIC_APP_URL || "http://192.168.0.10:3000").replace(/\/+$/, ""),
+  apiBaseUrl: (
+    process.env.EXPO_PUBLIC_APP_URL ||
+    (Platform.OS === "web" ? "http://localhost:3000" : "http://192.168.0.10:3000")
+  ).replace(/\/+$/, ""),
   authToken: "",
-  teacherEmail: "dev.magary@gmail.com",
+  teacherEmail: "",
   qrHmacSecret:
     process.env.EXPO_PUBLIC_QR_HMAC_SECRET ||
     "troque-por-um-segredo-hex-forte-de-64-caracteres",
@@ -50,6 +55,20 @@ export async function getMobileDb(): Promise<SQLite.SQLiteDatabase> {
 }
 
 export async function loadAppSettings(): Promise<AppSettings> {
+  if (Platform.OS === "web") {
+    try {
+      const raw = typeof window !== "undefined" ? window.localStorage.getItem(WEB_STORAGE_KEY) : null;
+      const parsed = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {};
+      return {
+        apiBaseUrl: parsed.apiBaseUrl || DEFAULT_SETTINGS.apiBaseUrl,
+        authToken: parsed.authToken || DEFAULT_SETTINGS.authToken,
+        teacherEmail: parsed.teacherEmail || DEFAULT_SETTINGS.teacherEmail,
+        qrHmacSecret: parsed.qrHmacSecret || DEFAULT_SETTINGS.qrHmacSecret,
+      };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
   const db = await getMobileDb();
   const rows = await db.getAllAsync<{ key: string; value: string }>(
     "SELECT key, value FROM app_config",
@@ -64,6 +83,17 @@ export async function loadAppSettings(): Promise<AppSettings> {
 }
 
 export async function saveAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+  if (Platform.OS === "web") {
+    const current = await loadAppSettings();
+    const next: AppSettings = {
+      ...current,
+      ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)),
+    };
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(next));
+    }
+    return next;
+  }
   const db = await getMobileDb();
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;

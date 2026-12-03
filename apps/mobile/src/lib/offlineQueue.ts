@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system";
 import NetInfo from "@react-native-community/netinfo";
 import { uploadOmrPhoto } from "./api";
@@ -76,6 +77,7 @@ export async function enqueueOfflineScan(params: {
 }
 
 export async function listQueuedScans(): Promise<QueuedScanRecord[]> {
+  if (Platform.OS === "web") return [];
   const db = await getMobileDb();
   const rows = await db.getAllAsync<{
     id: string;
@@ -109,6 +111,7 @@ export async function listQueuedScans(): Promise<QueuedScanRecord[]> {
 let syncInFlight = false;
 
 export async function syncPendingScans(): Promise<{ synced: number; failed: number }> {
+  if (Platform.OS === "web") return { synced: 0, failed: 0 };
   if (syncInFlight) return { synced: 0, failed: 0 };
   const net = await NetInfo.fetch();
   if (!net.isConnected) return { synced: 0, failed: 0 };
@@ -159,12 +162,14 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
 }
 
 export async function retrySingleQueuedScan(id: string): Promise<void> {
+  if (Platform.OS === "web") return;
   const db = await getMobileDb();
   await db.runAsync("UPDATE scan_queue SET status = 'pending', error_message = NULL WHERE id = ?", [id]);
   await syncPendingScans();
 }
 
 export async function clearSyncedScans(): Promise<void> {
+  if (Platform.OS === "web") return;
   const db = await getMobileDb();
   await db.runAsync("DELETE FROM scan_queue WHERE status = 'synced'");
 }
