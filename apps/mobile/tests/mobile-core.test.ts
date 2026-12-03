@@ -62,13 +62,23 @@ describe("App Mobile — QR HMAC JS Puro, Settings, Fila Offline e API", () => {
     });
     const qr = encodeSignedQrPayload(payload, secret);
 
-    const t0 = performance.now();
+    // Warm-up
+    expect(decodeAndVerifyQrPayload(qr, secret).valid).toBe(true);
+
+    const times: number[] = [];
     for (let i = 0; i < 20; i++) {
+      const t0 = performance.now();
       const res = decodeAndVerifyQrPayload(qr, secret);
+      times.push(performance.now() - t0);
       expect(res.valid).toBe(true);
     }
-    const meanMs = (performance.now() - t0) / 20;
+    const sorted = [...times].sort((a, b) => a - b);
+    const meanMs = Number((times.reduce((a, b) => a + b, 0) / times.length).toFixed(3));
+    const p99Ms = Number(sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.99) - 1)]!.toFixed(3));
+    const maxMs = Number(sorted[sorted.length - 1]!.toFixed(3));
+    console.log(`QR_BENCH_JSON:${JSON.stringify({ runs: times.length, meanMs, p99Ms, maxMs })}`);
     expect(meanMs).toBeLessThan(5);
+    expect(p99Ms).toBeLessThan(5);
 
     const bad = decodeAndVerifyQrPayload(`${qr}X`, secret);
     expect(bad.valid).toBe(false);

@@ -31,8 +31,22 @@ export default function TabsLayout() {
         headerTintColor: "#ffffff",
         tabBarActiveTintColor: "#4f46e5",
         tabBarInactiveTintColor: "#64748b",
-        tabBarStyle: { height: 60, paddingBottom: 6, paddingTop: 4 },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
+        tabBarStyle: {
+          height: 76,
+          paddingTop: 6,
+          paddingBottom: 8,
+          backgroundColor: "#ffffff",
+          borderTopColor: "#e2e8f0",
+        },
+        tabBarItemStyle: { paddingVertical: 0, justifyContent: "center" },
+        tabBarIconStyle: { height: 24, width: 24, marginBottom: 2 },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: "600",
+          lineHeight: 14,
+          marginTop: 0,
+          marginBottom: 0,
+        },
       }}
     >
       <Tabs.Screen
@@ -41,7 +55,7 @@ export default function TabsLayout() {
           title: "Scanner OMR",
           tabBarLabel: "Scanner",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
-            <Ionicons name="scan-outline" size={size} color={color} />
+            <Ionicons name="scan-outline" size={Math.min(size, 22)} color={color} />
           ),
         }}
       />
@@ -52,7 +66,7 @@ export default function TabsLayout() {
           tabBarLabel: "Fila",
           tabBarBadge: pendingCount > 0 ? pendingCount : undefined,
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
-            <Ionicons name="cloud-upload-outline" size={size} color={color} />
+            <Ionicons name="cloud-upload-outline" size={Math.min(size, 22)} color={color} />
           ),
         }}
       />
@@ -62,7 +76,7 @@ export default function TabsLayout() {
           title: "Provas e Liberação",
           tabBarLabel: "Provas",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
-            <Ionicons name="document-text-outline" size={size} color={color} />
+            <Ionicons name="document-text-outline" size={Math.min(size, 22)} color={color} />
           ),
         }}
       />
@@ -72,7 +86,7 @@ export default function TabsLayout() {
           title: "Configurações",
           tabBarLabel: "Config",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
-            <Ionicons name="settings-outline" size={size} color={color} />
+            <Ionicons name="settings-outline" size={Math.min(size, 22)} color={color} />
           ),
         }}
       />
