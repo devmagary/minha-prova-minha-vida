@@ -6,7 +6,7 @@ import {
   generateExamVariation,
   type RandomizationMode,
 } from "@mpmv/core";
-import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
+import { generateVariationPin, getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { callEngineCompilePdf, callEnginePreviewPages, type EngineVariationInput } from "@/lib/engine";
 import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { getExamById, listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
@@ -128,6 +128,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         printJobId: jobId,
         variationIndex: idx,
         variationCode: generated.variationCode,
+        variationPin: generateVariationPin(),
         studentId: student?.id ?? null,
         questionOrder: generated.questions.map((q) => ({
           order: q.order,

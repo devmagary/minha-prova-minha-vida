@@ -13,8 +13,10 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
   if (!details) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
 
   const format = (req.nextUrl.searchParams.get("format") || "xlsx").toLowerCase();
+  const pinByVarId = new Map(details.variations.map((v) => [v.id, v.variationPin || ""]));
   const rows = details.submissions.map((s) => ({
     CodigoProva: s.variationCode,
+    PinDaProva: pinByVarId.get(s.variationId) || "",
     Matricula: s.enrollmentCode || "",
     Aluno: s.studentName || "Avulsa (sem vínculo)",
     NotaObjetiva: s.objectiveScore,

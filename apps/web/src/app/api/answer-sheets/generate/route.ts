@@ -8,7 +8,7 @@ import {
   type LayoutPresetId,
   type TFScoringMode,
 } from "@mpmv/core";
-import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
+import { generateVariationPin, getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { callEngineAnswerSheetsPdf } from "@/lib/engine";
 import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
@@ -108,6 +108,7 @@ export async function POST(req: NextRequest) {
         printJobId: jobId,
         variationIndex: idx,
         variationCode,
+        variationPin: generateVariationPin(),
         studentId: student?.id ?? null,
         questionOrder: answerKey.map((a) => ({ order: a.order, questionId: a.questionId })),
         answerKey,

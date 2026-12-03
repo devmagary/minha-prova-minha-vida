@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/resultado"];
+const PUBLIC_PATHS = ["/login", "/resultado", "/auth/callback"];
 
 function isPublicPath(pathname: string): boolean {
   if (
@@ -14,11 +14,54 @@ function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
-function hasValidLocalCookieEdge(token: string | undefined): boolean {
+function getEdgeSessionSecret(): string {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.QR_HMAC_SECRET ||
+    "mpmv-dev-session-secret-change-me"
+  );
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function constantTimeStringEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyLocalCookieHmacEdge(token: string | undefined): Promise<boolean> {
   if (!token || !token.includes(".")) return false;
+  const dotIdx = token.lastIndexOf(".");
+  if (dotIdx <= 0) return false;
+  const body = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!body || !sig) return false;
+
   try {
-    const body = token.split(".")[0];
-    if (!body) return false;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(getEdgeSessionSecret()),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const mac = await crypto.subtle.sign("HMAC", key, enc.encode(body));
+    const expectedSig = bytesToBase64Url(new Uint8Array(mac));
+    if (!constantTimeStringEqual(sig, expectedSig)) {
+      return false;
+    }
+
     const base64 = body.replace(/-/g, "+").replace(/_/g, "/");
     const pad = "=".repeat((4 - (base64.length % 4)) % 4);
     const decoded = JSON.parse(atob(base64 + pad)) as { email?: string; exp?: number };
@@ -34,7 +77,7 @@ function hasSupabaseSessionCookie(req: NextRequest): boolean {
     .some((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token") && Boolean(c.value));
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   if (isPublicPath(pathname)) {
@@ -47,7 +90,7 @@ export function middleware(req: NextRequest) {
   }
 
   const localCookie = req.cookies.get("mpmv_session")?.value;
-  if (hasValidLocalCookieEdge(localCookie) || hasSupabaseSessionCookie(req)) {
+  if ((await verifyLocalCookieHmacEdge(localCookie)) || hasSupabaseSessionCookie(req)) {
     return NextResponse.next();
   }
 

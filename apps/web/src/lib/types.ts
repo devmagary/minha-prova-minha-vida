@@ -107,6 +107,7 @@ export interface PrintVariationDTO {
   printJobId: string;
   variationIndex: number;
   variationCode: string;
+  variationPin?: string | null;
   studentId: string | null;
   questionOrder: unknown[];
   answerKey: AnswerKeyQuestion[];

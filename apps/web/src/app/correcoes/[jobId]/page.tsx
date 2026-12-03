@@ -200,6 +200,25 @@ export default function JobDetailPage() {
         </div>
       ) : null}
 
+      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+          PINs Aleatórios por Variação ({variations.length})
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          {variations.map((v) => (
+            <div
+              key={v.id}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs flex items-center gap-2"
+            >
+              <span className="font-mono font-bold text-slate-800">{v.variationCode}</span>
+              <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                {v.variationPin || "—"}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
       <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">

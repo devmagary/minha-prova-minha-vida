@@ -882,13 +882,14 @@ export async function savePrintJobWithVariations(
     );
     for (const v of variations) {
       await pool.query(
-        `INSERT INTO public.print_variations (id, print_job_id, variation_index, variation_code, student_id, question_order, answer_key, qr_hmac_signature)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        `INSERT INTO public.print_variations (id, print_job_id, variation_index, variation_code, variation_pin, student_id, question_order, answer_key, qr_hmac_signature)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           v.id,
           job.id,
           v.variationIndex,
           v.variationCode,
+          v.variationPin ?? null,
           v.studentId,
           JSON.stringify(v.questionOrder),
           JSON.stringify(v.answerKey),
@@ -980,6 +981,7 @@ export async function getPrintJobDetails(jobIdOrCode: string): Promise<{
       printJobId: vr.print_job_id,
       variationIndex: vr.variation_index,
       variationCode: vr.variation_code,
+      variationPin: vr.variation_pin ?? null,
       studentId: vr.student_id,
       questionOrder: vr.question_order,
       answerKey: vr.answer_key,

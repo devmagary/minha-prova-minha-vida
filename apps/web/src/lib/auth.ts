@@ -5,6 +5,16 @@ import { createServerClient } from "@supabase/ssr";
 
 export const SESSION_COOKIE_NAME = "mpmv_session";
 
+const PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function generateVariationPin(length = 6): string {
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += PIN_ALPHABET[crypto.randomInt(0, PIN_ALPHABET.length)]!;
+  }
+  return out;
+}
+
 export function getAllowedTeacherEmail(): string {
   return (process.env.ALLOWED_TEACHER_EMAIL || "dev.magary@gmail.com").trim().toLowerCase();
 }

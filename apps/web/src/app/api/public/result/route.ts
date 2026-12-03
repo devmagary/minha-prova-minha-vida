@@ -70,11 +70,15 @@ export async function POST(req: NextRequest) {
     }
 
     const credNorm = enrollmentOrPin.toLowerCase();
-    const credentialMatched = Boolean(
+    const matchedVariationPin = Boolean(
+      found.variation.variationPin && found.variation.variationPin.toLowerCase() === credNorm,
+    );
+    const matchedStudentCred = Boolean(
       found.student &&
         (found.student.enrollmentCode.toLowerCase() === credNorm ||
           (found.student.lookupPin && found.student.lookupPin.toLowerCase() === credNorm)),
     );
+    const credentialMatched = matchedVariationPin || matchedStudentCred;
 
     const detectedByOrder = new Map<number, unknown>();
     const earnedByOrder = new Map<number, number>();
