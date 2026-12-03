@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +12,7 @@ import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { loginTeacher, registerTeacher, requestPasswordReset } from "@/lib/api";
+import { loginTeacher, registerTeacher, requestPasswordReset, toFriendlyNetworkError } from "@/lib/api";
 import { extractTokenFromCallback } from "@/lib/authCallback";
 import { loadAppSettings, saveAppSettings } from "@/lib/settings";
 
@@ -22,9 +21,6 @@ type AuthTab = "login" | "register" | "reset";
 export default function LoginScreen() {
   const router = useRouter();
   const [tab, setTab] = useState<AuthTab>("login");
-  const [apiBaseUrl, setApiBaseUrl] = useState(
-    Platform.OS === "web" ? "http://localhost:3000" : "http://192.168.0.10:3000",
-  );
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -35,7 +31,6 @@ export default function LoginScreen() {
 
   useEffect(() => {
     void loadAppSettings().then((s) => {
-      setApiBaseUrl(s.apiBaseUrl);
       if (s.teacherEmail) setEmail(s.teacherEmail);
     });
   }, []);
@@ -45,21 +40,19 @@ export default function LoginScreen() {
     setInfoMsg("");
     setLoading(true);
     try {
-      const cleanUrl = apiBaseUrl.trim().replace(/\/+$/, "");
       if (tab === "login") {
         const res = await loginTeacher({
-          apiBaseUrl: cleanUrl,
           email: email.trim(),
           password,
         });
         if (!res.ok || !res.token) {
-          setErrorMsg(res.error || "Credenciais inválidas.");
+          setErrorMsg(res.error || "E-mail ou senha incorretos.");
           return;
         }
         await saveAppSettings({
-          apiBaseUrl: cleanUrl,
           authToken: res.token,
           teacherEmail: res.email || email.trim(),
+          ...(res.qrVerificationKey ? { qrHmacSecret: res.qrVerificationKey } : {}),
         });
         router.replace("/(tabs)/scanner");
         return;
@@ -67,13 +60,12 @@ export default function LoginScreen() {
 
       if (tab === "register") {
         const res = await registerTeacher({
-          apiBaseUrl: cleanUrl,
           email: email.trim(),
           password,
           displayName: displayName.trim() || undefined,
         });
         if (!res.ok) {
-          setErrorMsg(res.error || "Falha ao criar conta.");
+          setErrorMsg(res.error || "Não foi possível criar a conta agora.");
           return;
         }
         if (res.needsEmailConfirmation || !res.token) {
@@ -82,26 +74,25 @@ export default function LoginScreen() {
           return;
         }
         await saveAppSettings({
-          apiBaseUrl: cleanUrl,
           authToken: res.token,
           teacherEmail: res.email || email.trim(),
+          ...(res.qrVerificationKey ? { qrHmacSecret: res.qrVerificationKey } : {}),
         });
         router.replace("/(tabs)/scanner");
         return;
       }
 
       const res = await requestPasswordReset({
-        apiBaseUrl: cleanUrl,
         email: email.trim(),
         newPassword: password || undefined,
       });
       if (!res.ok) {
-        setErrorMsg(res.error || "Falha ao recuperar senha.");
+        setErrorMsg(res.error || "Não foi possível recuperar a senha agora.");
         return;
       }
-      setInfoMsg(res.message || "Solicitação de recuperação enviada.");
-    } catch {
-      setErrorMsg("Não foi possível conectar ao servidor Web.");
+      setInfoMsg(res.message || "Instruções de recuperação enviadas.");
+    } catch (err) {
+      setErrorMsg(toFriendlyNetworkError(err));
     } finally {
       setLoading(false);
     }
@@ -113,7 +104,7 @@ export default function LoginScreen() {
     const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
     if (!supabaseUrl) {
       setInfoMsg(
-        "Login com Google ativa automaticamente quando EXPO_PUBLIC_SUPABASE_URL está configurado.",
+        "O login com Google não está disponível neste momento. Entre com seu e-mail e senha acima.",
       );
       return;
     }
@@ -126,19 +117,17 @@ export default function LoginScreen() {
       if (result.type === "success" && result.url) {
         const { accessToken, email: callbackEmail } = extractTokenFromCallback(result.url);
         if (!accessToken) {
-          setErrorMsg("Não foi possível obter o token OAuth do Google.");
+          setErrorMsg("Não foi possível concluir a entrada com Google.");
           return;
         }
-        const cleanUrl = apiBaseUrl.trim().replace(/\/+$/, "");
         await saveAppSettings({
-          apiBaseUrl: cleanUrl,
           authToken: accessToken,
-          teacherEmail: callbackEmail || email.trim() || "professor@google",
+          teacherEmail: callbackEmail || email.trim() || "professor@escola",
         });
         router.replace("/(tabs)/scanner");
       }
     } catch {
-      setErrorMsg("Falha ao abrir autenticação com Google.");
+      setErrorMsg("Não foi possível abrir o login com Google agora.");
     } finally {
       setLoading(false);
     }
@@ -151,10 +140,10 @@ export default function LoginScreen() {
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.card}>
-        <Text style={styles.kicker}>ACESSO GRATUITO DO PROFESSOR</Text>
+        <Text style={styles.kicker}>ACESSO DO PROFESSOR</Text>
         <Text style={styles.title}>Minha Prova Minha Vida</Text>
         <Text style={styles.subtitle}>
-          Corretor OMR em tempo real e fila offline para salas sem internet.
+          Corrija cartões-resposta pela câmera do celular, mesmo em salas sem internet.
         </Text>
 
         <View style={styles.tabs}>
@@ -181,20 +170,9 @@ export default function LoginScreen() {
           ))}
         </View>
 
-        <Text style={styles.label}>URL do Servidor Web</Text>
-        <TextInput
-          value={apiBaseUrl}
-          onChangeText={setApiBaseUrl}
-          autoCapitalize="none"
-          keyboardType="url"
-          style={styles.input}
-          placeholder="http://192.168.0.10:3000"
-          placeholderTextColor="#94a3b8"
-        />
-
         {tab === "register" ? (
           <>
-            <Text style={styles.label}>Nome do Professor</Text>
+            <Text style={styles.label}>Nome Completo</Text>
             <TextInput
               value={displayName}
               onChangeText={setDisplayName}
@@ -205,7 +183,7 @@ export default function LoginScreen() {
           </>
         ) : null}
 
-        <Text style={styles.label}>E-mail do Professor</Text>
+        <Text style={styles.label}>E-mail</Text>
         <TextInput
           value={email}
           onChangeText={setEmail}
@@ -216,16 +194,14 @@ export default function LoginScreen() {
           placeholderTextColor="#94a3b8"
         />
 
-        <Text style={styles.label}>
-          {tab === "reset" ? "Nova Senha (modo local)" : "Senha"}
-        </Text>
+        <Text style={styles.label}>{tab === "reset" ? "Nova Senha" : "Senha"}</Text>
         <View style={styles.passwordWrap}>
           <TextInput
             value={password}
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
             style={styles.passwordInput}
-            placeholder={tab === "register" ? "Mínimo 6 caracteres" : "Senha de acesso"}
+            placeholder={tab === "register" ? "Mínimo 6 caracteres" : "Sua senha"}
             placeholderTextColor="#94a3b8"
           />
           <Pressable
@@ -254,7 +230,7 @@ export default function LoginScreen() {
           ) : (
             <Text style={styles.buttonText}>
               {tab === "login"
-                ? "Entrar no Corretor"
+                ? "Entrar"
                 : tab === "register"
                   ? "Criar Conta Gratuita"
                   : "Recuperar Senha"}

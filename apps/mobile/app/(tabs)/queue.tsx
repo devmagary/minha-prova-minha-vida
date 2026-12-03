@@ -18,9 +18,9 @@ import {
 } from "@/lib/offlineQueue";
 
 const STATUS_STYLE: Record<QueuedScanRecord["status"], { label: string; bg: string; fg: string }> = {
-  pending: { label: "Pendente", bg: "#fef3c7", fg: "#92400e" },
-  synced: { label: "Sincronizada", bg: "#d1fae5", fg: "#065f46" },
-  error: { label: "Erro", bg: "#fee2e2", fg: "#991b1b" },
+  pending: { label: "Aguardando internet", bg: "#fef3c7", fg: "#92400e" },
+  synced: { label: "Enviada", bg: "#d1fae5", fg: "#065f46" },
+  error: { label: "Tentar novamente", bg: "#fee2e2", fg: "#991b1b" },
 };
 
 export default function QueueScreen() {
@@ -35,7 +35,7 @@ export default function QueueScreen() {
       const list = await listQueuedScans();
       setItems(list);
     } catch {
-      setErrorMsg("Falha ao ler fila local.");
+      setErrorMsg("Não foi possível carregar as fotos guardadas.");
     } finally {
       setLoading(false);
     }
@@ -79,7 +79,7 @@ export default function QueueScreen() {
           style={styles.syncBtn}
         >
           <Text style={styles.syncBtnText}>
-            {syncing ? "Sincronizando..." : "Sincronizar Agora"}
+            {syncing ? "Enviando..." : "Enviar Agora"}
           </Text>
         </Pressable>
         <Pressable onPress={() => void handleClearSynced()} style={styles.clearBtn}>
@@ -99,10 +99,10 @@ export default function QueueScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyTitle}>Fila Offline Vazia</Text>
+            <Text style={styles.emptyTitle}>Nenhuma foto aguardando envio</Text>
             <Text style={styles.emptySubtitle}>
-              As fotos capturadas sem internet no Scanner ficam guardadas localmente até
-              reconectar.
+              As fotos tiradas sem internet ficam guardadas aqui no aparelho e são enviadas
+              automaticamente quando a conexão voltar.
             </Text>
           </View>
         }
@@ -117,7 +117,7 @@ export default function QueueScreen() {
                 </View>
               </View>
               <Text style={styles.meta}>
-                Lote {item.jobCode} · Discursiva: {item.discursiveScore.toFixed(2)}
+                Prova {item.jobCode} · Discursiva: {item.discursiveScore.toFixed(2)}
               </Text>
               {item.errorMessage ? (
                 <Text style={styles.itemError}>{item.errorMessage}</Text>

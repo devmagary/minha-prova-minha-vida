@@ -22,9 +22,11 @@ import {
 import NetInfo from "@react-native-community/netinfo";
 import type { QrExamPayload } from "@mpmv/core";
 import {
+  ApiClientError,
   fetchJobStudents,
   fetchJobs,
   patchSubmissionManual,
+  toFriendlyNetworkError,
   uploadOmrPhoto,
   type MobileJobItem,
   type MobileStudentItem,
@@ -115,7 +117,7 @@ export default function ScannerScreen() {
 
     if (outcome.status === "invalid") {
       setQrPayload(null);
-      setQrError(`QR inválido (${outcome.reason})`);
+      setQrError("Código da folha não reconhecido. Tente enquadrar novamente.");
       return;
     }
 
@@ -136,12 +138,12 @@ export default function ScannerScreen() {
   async function processPhotoUri(rawUri: string, explicitJobCode?: string) {
     const effectiveJobCode = (explicitJobCode || qrPayload?.jc || selectedJobCode).trim();
     if (!effectiveJobCode) {
-      setLastResultSummary("Selecione um lote ou aponte a câmera para o QR Code da prova.");
+      setLastResultSummary("Escolha uma prova acima ou aponte a câmera para o código da folha.");
       return;
     }
 
     setBusy(true);
-    setBusyMessage("Comprimindo imagem (<= 350 KB)...");
+    setBusyMessage("Preparando foto...");
     setAnnotatedCropUri(null);
     try {
       const compressed = await compressOmrPhoto(rawUri);
@@ -161,12 +163,12 @@ export default function ScannerScreen() {
           discursiveScore: discScore,
         });
         setLastResultSummary(
-          `Salvo na Fila Offline (${compressed.sizeKb} KB). Será sincronizado quando houver internet.`,
+          "Foto salva na Fila de Envio. Será corrigida assim que a internet voltar.",
         );
         return;
       }
 
-      setBusyMessage("Acordando motor OMR e corrigindo...");
+      setBusyMessage("Corrigindo cartão-resposta...");
       try {
         const res = await uploadOmrPhoto({
           jobCode: effectiveJobCode,
@@ -181,15 +183,14 @@ export default function ScannerScreen() {
           : res.submission.scanImageBase64 || null;
         setAnnotatedCropUri(cropB64);
         setLastResultSummary(
-          `Corrigida (${res.submission.variationCode}) · Obj: ${res.submission.objectiveScore.toFixed(2)} · Disc: ${res.submission.discursiveScore.toFixed(2)} · Final:\u00A0${res.submission.finalScore.toFixed(2)}/${res.submission.maxScore.toFixed(2)}`,
+          `Corrigida (${res.submission.variationCode}) · Objetivas: ${res.submission.objectiveScore.toFixed(2)} · Discursiva: ${res.submission.discursiveScore.toFixed(2)} · Total:\u00A0${res.submission.finalScore.toFixed(2)}/${res.submission.maxScore.toFixed(2)}`,
         );
         if (students.length === 0) {
           void fetchJobStudents(effectiveJobCode).then(setStudents).catch(() => {});
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Falha ao enviar para o servidor.";
-        if (msg.includes("HTTP 4") && !msg.includes("429")) {
-          setLastResultSummary(msg);
+        if (err instanceof ApiClientError && err.status >= 400 && err.status < 500 && err.status !== 429) {
+          setLastResultSummary(err.message);
         } else {
           await enqueueOfflineScan({
             photoUri: compressed.uri,
@@ -199,7 +200,9 @@ export default function ScannerScreen() {
             studentId: selectedStudentId,
             discursiveScore: discScore,
           });
-          setLastResultSummary(`Servidor indisponível (${msg}). Foto salva na Fila Offline.`);
+          setLastResultSummary(
+            `${toFriendlyNetworkError(err)} Foto salva na Fila de Envio.`,
+          );
         }
       }
     } finally {
@@ -211,11 +214,11 @@ export default function ScannerScreen() {
   async function handleCaptureAndGrade() {
     if (!cameraRef.current || !qrPayload) return;
     setBusy(true);
-    setBusyMessage("Capturando foto OMR...");
+    setBusyMessage("Capturando foto da folha...");
     try {
       const pic = await cameraRef.current.takePictureAsync({ quality: 0.9 });
       if (!pic?.uri) {
-        setLastResultSummary("Falha ao capturar imagem da câmera.");
+        setLastResultSummary("Não foi possível tirar a foto. Tente novamente.");
         return;
       }
       await processPhotoUri(pic.uri, qrPayload.jc);
@@ -242,7 +245,7 @@ export default function ScannerScreen() {
         studentId: selectedStudentId,
         discursiveScore: discScore,
       });
-      setLastResultSummary(`Nota discursiva (${discScore.toFixed(2)}) e vínculo salvos.`);
+      setLastResultSummary(`Nota discursiva (${discScore.toFixed(2)}) e aluno salvos.`);
     }
     setManualModalOpen(false);
   }
@@ -265,17 +268,17 @@ export default function ScannerScreen() {
             <View style={styles.topStatusBar}>
               <View style={[styles.badge, isOnline ? styles.badgeOnline : styles.badgeOffline]}>
                 <Text style={styles.badgeText}>
-                  {isOnline ? "Online" : "Modo Offline (SQLite)"}
+                  {isOnline ? "Conectado" : "Sem internet (salvo no celular)"}
                 </Text>
               </View>
               {qrPayload ? (
                 <View style={styles.badgeQrOk}>
-                  <Text style={styles.badgeText}>QR OK · {qrPayload.vc}</Text>
+                  <Text style={styles.badgeText}>Folha identificada · {qrPayload.vc}</Text>
                 </View>
               ) : (
                 <View style={styles.badgeIdle}>
                   <Text style={styles.badgeText}>
-                    {qrError || "Aponte para o QR + 4 marcas OMR"}
+                    {qrError || "Aponte para o código QR da folha"}
                   </Text>
                 </View>
               )}
@@ -292,13 +295,15 @@ export default function ScannerScreen() {
               </Pressable>
             </View>
 
-            {/* Moldura visual dos 4 fiduciais OMR */}
+            {/* Moldura visual dos 4 quadrados dos cantos */}
             <View style={styles.guideFrame}>
               <View style={[styles.corner, styles.cornerTL]} />
               <View style={[styles.corner, styles.cornerTR]} />
               <View style={[styles.corner, styles.cornerBL]} />
               <View style={[styles.corner, styles.cornerBR]} />
-              <Text style={styles.guideHint}>Alinhe os 4 quadrados fiduciais dentro da moldura</Text>
+              <Text style={styles.guideHint}>
+                Enquadre os 4 quadrados pretos dos cantos da folha
+              </Text>
             </View>
           </TypedCameraView>
         </View>
@@ -306,11 +311,11 @@ export default function ScannerScreen() {
         <ScrollView contentContainerStyle={styles.webFallbackBox}>
           <View style={styles.topRowCompact}>
             <View style={[styles.badge, isOnline ? styles.badgeOnline : styles.badgeOffline]}>
-              <Text style={styles.badgeText}>{isOnline ? "Online" : "Offline"}</Text>
+              <Text style={styles.badgeText}>{isOnline ? "Conectado" : "Sem internet"}</Text>
             </View>
             {lastCompressedKb !== null ? (
               <View style={styles.badgeIdle}>
-                <Text style={styles.badgeText}>Foto: {lastCompressedKb} KB (&lt;= 350 KB)</Text>
+                <Text style={styles.badgeText}>Foto pronta para envio</Text>
               </View>
             ) : null}
           </View>
@@ -319,13 +324,13 @@ export default function ScannerScreen() {
             <Ionicons name="camera-outline" size={34} color="#4f46e5" />
             <Text style={styles.permTitle}>
               {cameraDenied
-                ? "Permissão de Câmera Negada"
-                : "Scanner OMR (Upload de Foto / Galeria)"}
+                ? "Permissão de Câmera Necessária"
+                : "Corrigir por Foto da Galeria"}
             </Text>
             <Text style={styles.permText}>
               {cameraDenied
-                ? "Autorize a câmera para ler ao vivo ou escolha uma foto da galeria abaixo."
-                : "Selecione o lote avaliado e envie uma foto do cartão-resposta para corrigir automaticamente."}
+                ? "Autorize a câmera para corrigir ao vivo ou escolha uma foto da galeria abaixo."
+                : "Escolha a prova aplicada e envie uma foto do cartão-resposta para corrigir automaticamente."}
             </Text>
             {cameraDenied ? (
               <Pressable onPress={() => void requestPermission()} style={styles.primaryBtn}>
@@ -333,7 +338,7 @@ export default function ScannerScreen() {
               </Pressable>
             ) : null}
 
-            <Text style={styles.jobSelectorLabel}>Lote para correção por foto:</Text>
+            <Text style={styles.jobSelectorLabel}>Qual prova você vai corrigir?</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.jobChipsRow}>
               {jobs.map((j) => {
                 const active = selectedJobCode === j.publicJobCode;
@@ -354,13 +359,13 @@ export default function ScannerScreen() {
               })}
             </ScrollView>
             {jobs.length > 1 ? (
-              <Text style={styles.scrollHint}>Deslize horizontalmente para ver outros lotes</Text>
+              <Text style={styles.scrollHint}>Deslize para o lado para ver outras provas</Text>
             ) : null}
             <TextInput
               value={selectedJobCode}
               onChangeText={setSelectedJobCode}
               autoCapitalize="characters"
-              placeholder="Código do lote (ex: MP-A1B2C3)"
+              placeholder="Código da prova (ex: MP-A1B2C3)"
               placeholderTextColor="#94a3b8"
               style={styles.jobCodeInput}
             />
@@ -368,7 +373,7 @@ export default function ScannerScreen() {
 
           {annotatedCropUri ? (
             <View style={styles.cropCard}>
-              <Text style={styles.cropTitle}>Recorte OMR Auditável (Homografia)</Text>
+              <Text style={styles.cropTitle}>Conferência das Marcações</Text>
               <Image
                 source={{ uri: annotatedCropUri }}
                 style={styles.cropImage}
@@ -379,20 +384,19 @@ export default function ScannerScreen() {
         </ScrollView>
       )}
 
-      {/* Painel inferior compartilhado (Camera + Galeria + Resultado + Discursiva) */}
+      {/* Painel inferior compartilhado */}
       <View style={styles.bottomPanel}>
         {qrPayload?.st ? (
           <Text style={styles.studentBanner}>
-            Nominal: {qrPayload.st.name} ({qrPayload.st.code})
+            Aluno: {qrPayload.st.name} ({qrPayload.st.code})
           </Text>
         ) : qrPayload ? (
           <Text style={styles.studentBanner}>
-            Prova Avulsa ({qrPayload.vc}) · Discursiva: {discursiveText}
+            Folha sem nome ({qrPayload.vc}) · Discursiva: {discursiveText}
           </Text>
         ) : selectedJobCode ? (
           <Text style={styles.studentBanner}>
-            Lote selecionado: {selectedJobCode}
-            {lastCompressedKb !== null ? ` · Última foto: ${lastCompressedKb} KB` : ""}
+            Prova selecionada: {selectedJobCode}
           </Text>
         ) : null}
 
@@ -407,7 +411,7 @@ export default function ScannerScreen() {
         {busy ? (
           <View style={styles.loadingBanner}>
             <ActivityIndicator size="small" color="#ffffff" />
-            <Text style={styles.loadingText}>{busyMessage || "Processando OMR..."}</Text>
+            <Text style={styles.loadingText}>{busyMessage || "Corrigindo cartão-resposta..."}</Text>
           </View>
         ) : null}
 
@@ -424,7 +428,7 @@ export default function ScannerScreen() {
             style={[styles.secondaryBtn, !qrPayload && !lastSubmissionId && styles.disabled]}
           >
             <Ionicons name="person-add-outline" size={16} color="#ffffff" />
-            <Text style={styles.secondaryBtnText}>Vincular</Text>
+            <Text style={styles.secondaryBtnText}>Aluno / Nota</Text>
           </Pressable>
 
           <Pressable
@@ -433,7 +437,7 @@ export default function ScannerScreen() {
             style={[styles.galleryBtn, busy && styles.disabled]}
           >
             <Ionicons name="images-outline" size={16} color="#ffffff" />
-            <Text style={styles.secondaryBtnText}>Galeria</Text>
+            <Text style={styles.secondaryBtnText}>Escolher Foto</Text>
           </Pressable>
 
           {!isWeb && permission?.granted ? (
@@ -442,7 +446,7 @@ export default function ScannerScreen() {
               disabled={!qrPayload || busy}
               style={[styles.captureBtn, (!qrPayload || busy) && styles.disabled]}
             >
-              <Text style={styles.captureBtnText}>Capturar &amp; Corrigir</Text>
+              <Text style={styles.captureBtnText}>Tirar Foto e Corrigir</Text>
             </Pressable>
           ) : null}
         </View>
@@ -451,7 +455,7 @@ export default function ScannerScreen() {
       <Modal visible={manualModalOpen} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Vínculo de Aluno &amp; Discursiva</Text>
+            <Text style={styles.modalTitle}>Identificar Aluno e Nota Discursiva</Text>
 
             <Text style={styles.modalLabel}>Nota das Questões Discursivas</Text>
             <TextInput
@@ -463,7 +467,7 @@ export default function ScannerScreen() {
               placeholderTextColor="#94a3b8"
             />
 
-            <Text style={styles.modalLabel}>Vincular Aluno (Prova Avulsa)</Text>
+            <Text style={styles.modalLabel}>Selecionar Aluno</Text>
             <ScrollView style={styles.studentList}>
               {students.map((st) => {
                 const selected = selectedStudentId === st.id;
@@ -502,7 +506,7 @@ export default function ScannerScreen() {
                 onPress={() => void handleSaveManualPatch()}
                 style={styles.primaryBtn}
               >
-                <Text style={styles.primaryBtnText}>Aplicar</Text>
+                <Text style={styles.primaryBtnText}>Salvar</Text>
               </Pressable>
             </View>
           </View>

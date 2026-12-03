@@ -9,6 +9,14 @@ vi.mock("react-native", () => ({
   Platform: { OS: "web" },
 }));
 
+vi.mock("expo-constants", () => ({
+  default: {
+    expoConfig: {
+      hostUri: "192.168.0.81:8081",
+    },
+  },
+}));
+
 vi.mock("@react-native-community/netinfo", () => ({
   default: {
     fetch: vi.fn(async () => ({ isConnected: true })),
@@ -20,7 +28,7 @@ vi.mock("../src/lib/mobileStorage", async () => {
 });
 
 import NetInfo from "@react-native-community/netinfo";
-import { fetchJobs, uploadOmrPhoto } from "../src/lib/api";
+import { fetchJobs, loginTeacher, uploadOmrPhoto } from "../src/lib/api";
 import {
   clearSyncedScans,
   enqueueOfflineScan,
@@ -29,7 +37,13 @@ import {
   retrySingleQueuedScan,
   syncPendingScans,
 } from "../src/lib/offlineQueue";
-import { loadAppSettings, saveAppSettings } from "../src/lib/settings";
+import {
+  loadAppSettings,
+  PRODUCTION_DEFAULT_API_URL,
+  resolveDefaultApiBaseUrl,
+  saveAppSettings,
+  saveDeveloperApiUrl,
+} from "../src/lib/settings";
 
 describe("App Mobile — QR HMAC JS Puro, Settings, Fila Offline e API", () => {
   const originalFetch = globalThis.fetch;
@@ -172,5 +186,70 @@ describe("App Mobile — QR HMAC JS Puro, Settings, Fila Offline e API", () => {
     });
     expect(uploaded.submission.finalScore).toBe(9.5);
     expect(NetInfo.fetch).toHaveBeenCalled();
+  });
+
+  it("resolve servidor automaticamente (Vercel prod, Expo Go LAN, Expo Web) e sincroniza qrVerificationKey no login", async () => {
+    expect(
+      resolveDefaultApiBaseUrl({
+        envUrl: "https://meu-app.vercel.app/",
+        platformOs: "android",
+        isDev: false,
+      }),
+    ).toBe("https://meu-app.vercel.app");
+
+    expect(
+      resolveDefaultApiBaseUrl({
+        envUrl: "",
+        platformOs: "android",
+        hostUri: "192.168.0.81:8081",
+        isDev: true,
+      }),
+    ).toBe("http://192.168.0.81:3000");
+
+    expect(
+      resolveDefaultApiBaseUrl({
+        envUrl: "",
+        platformOs: "web",
+        webHostname: "127.0.0.1",
+      }),
+    ).toBe("http://127.0.0.1:3000");
+
+    expect(
+      resolveDefaultApiBaseUrl({
+        envUrl: "",
+        platformOs: "ios",
+        hostUri: null,
+        isDev: false,
+      }),
+    ).toBe(PRODUCTION_DEFAULT_API_URL);
+
+    // Menu oculto de desenvolvedor (override e restauração)
+    const withCustom = await saveDeveloperApiUrl("http://192.168.1.50:3000/");
+    expect(withCustom.apiBaseUrl).toBe("http://192.168.1.50:3000");
+    expect(withCustom.hasCustomApiUrl).toBe(true);
+
+    const restored = await saveDeveloperApiUrl(null);
+    expect(restored.hasCustomApiUrl).toBe(false);
+
+    // Sincronização silenciosa de qrVerificationKey após login sem informar URL
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          token: "tok-vercel",
+          email: "prof@escola.edu.br",
+          qrVerificationKey: "segredo-sincronizado-da-vercel-123456",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const loginRes = await loginTeacher({
+      email: "prof@escola.edu.br",
+      password: "Senha123",
+    });
+    expect(loginRes.ok).toBe(true);
+    const updated = await loadAppSettings();
+    expect(updated.qrHmacSecret).toBe("segredo-sincronizado-da-vercel-123456");
   });
 });

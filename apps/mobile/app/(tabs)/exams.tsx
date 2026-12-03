@@ -23,7 +23,7 @@ import {
 const LEVELS: Array<{ id: ReleaseLevel; label: string }> = [
   { id: "private", label: "Privado" },
   { id: "score_only", label: "Só Nota" },
-  { id: "score_and_key", label: "Nota+Gab" },
+  { id: "score_and_key", label: "Nota e Gab." },
   { id: "public_key", label: "Público" },
 ];
 
@@ -110,7 +110,7 @@ export default function ExamsTabScreen() {
         <TextInput
           value={search}
           onChangeText={setSearch}
-          placeholder="Buscar por título ou código do lote..."
+          placeholder="Buscar por nome ou código da prova..."
           placeholderTextColor="#94a3b8"
           style={styles.searchInput}
         />
@@ -126,9 +126,9 @@ export default function ExamsTabScreen() {
         }
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyTitle}>Nenhum lote encontrado</Text>
+            <Text style={styles.emptyTitle}>Nenhuma prova encontrada</Text>
             <Text style={styles.emptySubtitle}>
-              Gere uma prova ou cartão Só Gabarito no painel Web para gerenciar aqui.
+              Crie e imprima uma prova pelo site para corrigir e liberar notas por aqui.
             </Text>
           </View>
         }
@@ -144,14 +144,14 @@ export default function ExamsTabScreen() {
                   style={styles.pinToggleBtn}
                 >
                   <Text style={styles.pinToggleText}>
-                    {isOpen ? "Ocultar PINs" : "Ver PINs"}
+                    {isOpen ? "Ocultar Códigos" : "Ver Códigos"}
                   </Text>
                 </Pressable>
               </View>
               <Text style={styles.title}>{item.title}</Text>
               <Text style={styles.meta}>
                 {item.totalVariations}{" "}
-                {item.totalVariations === 1 ? "variação" : "variações"} · {item.submissionCount}{" "}
+                {item.totalVariations === 1 ? "modelo" : "modelos"} · {item.submissionCount}{" "}
                 {item.submissionCount === 1 ? "corrigida" : "corrigidas"}
               </Text>
               <View style={styles.segmentRow}>
@@ -173,7 +173,7 @@ export default function ExamsTabScreen() {
               {isOpen ? (
                 <View style={styles.pinsDrawer}>
                   {pins.length === 0 ? (
-                    <Text style={styles.pinEmpty}>Carregando PINs das variações...</Text>
+                    <Text style={styles.pinEmpty}>Carregando códigos dos alunos...</Text>
                   ) : (
                     pins.map((p) => (
                       <View key={p.variationCode} style={styles.pinRow}>

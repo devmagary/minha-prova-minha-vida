@@ -53,8 +53,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="scanner"
         options={{
-          title: "Scanner OMR",
-          tabBarLabel: "Scanner",
+          title: "Corretor de Provas",
+          tabBarLabel: "Corrigir",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
             <Ionicons name="scan-outline" size={Math.min(size, 22)} color={color} />
           ),
@@ -63,8 +63,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="queue"
         options={{
-          title: "Fila Offline",
-          tabBarLabel: "Fila",
+          title: "Fila de Envio",
+          tabBarLabel: "Envios",
           tabBarBadge: pendingCount > 0 ? pendingCount : undefined,
           tabBarBadgeStyle: {
             backgroundColor: "#dc2626",
@@ -83,7 +83,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="exams"
         options={{
-          title: "Provas e Liberação",
+          title: "Provas e Notas",
           tabBarLabel: "Provas",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
             <Ionicons name="document-text-outline" size={Math.min(size, 22)} color={color} />
@@ -93,10 +93,10 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="config"
         options={{
-          title: "Configurações",
-          tabBarLabel: "Config",
+          title: "Minha Conta",
+          tabBarLabel: "Conta",
           tabBarIcon: ({ color, size }: { color: string; size: number }) => (
-            <Ionicons name="settings-outline" size={Math.min(size, 22)} color={color} />
+            <Ionicons name="person-circle-outline" size={Math.min(size, 22)} color={color} />
           ),
         }}
       />
