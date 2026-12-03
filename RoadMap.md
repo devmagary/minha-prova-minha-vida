@@ -1,5 +1,7 @@
 # Roadmap Priorizado — Minha Prova Minha Vida
 
+> **Status Atual (2026-12-03):** **Ondas 1 a 4 (todos os 14 itens P1–P4) concluídas e verificadas** na branch `main` (`069cd51`, `1ee1e28`, `cc7789b`, `53f0343`), com verificação caixa-preta E2E, benchmarks dentro dos SLAs e parecer do crítico independente cego com `0 achados acima de "menor"`.
+
 Este roadmap organiza as melhorias e evoluções solicitadas para o projeto **Minha Prova Minha Vida** a partir de dois critérios objetivos aplicados sobre a arquitetura atual do monorepo: **dificuldade técnica de implementação** e **risco de quebrar a produção** nos fluxos já consolidados de autenticação, banco PostgreSQL, geração de PDF, leitura OMR e interfaces Web e Mobile.
 
 ---
