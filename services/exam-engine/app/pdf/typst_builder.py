@@ -275,14 +275,12 @@ def _page_preamble(
 
 def _compile_blank_verso_page(layout: LayoutConfig, workdir: str) -> PdfReader:
     paper = PAPER_MAP[layout.paperSize]
-    font_tuple = FONT_MAP[layout.fontFamily]
     verso_typ = os.path.join(workdir, "blank_verso.typ")
     with open(verso_typ, "w", encoding="utf-8") as vf:
         vf.write(
             f"""
 #set page(paper: "{paper}", footer: none, header: none)
-#set text(font: {font_tuple}, size: 8pt, fill: luma(160))
-#place(center + horizon)[— Verso em branco para impressão frente e verso —]
+#box()
 """
         )
     v_bytes = typst.compile(verso_typ)
