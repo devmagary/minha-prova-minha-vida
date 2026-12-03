@@ -2,11 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import {
   createSignedSessionToken,
-  getAllowedTeacherEmail,
   isSupabaseConfigured,
   SESSION_COOKIE_NAME,
-  verifyLocalCredentials,
 } from "@/lib/auth";
+import { authenticateLocalUser } from "@/lib/store";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,10 +13,10 @@ export async function POST(req: NextRequest) {
     const email = (body.email || "").trim().toLowerCase();
     const password = body.password || "";
 
-    if (!email || email !== getAllowedTeacherEmail()) {
+    if (!email || !email.includes("@")) {
       return NextResponse.json(
-        { error: "E-mail não autorizado para o painel do professor." },
-        { status: 403 },
+        { error: "Informe um e-mail válido." },
+        { status: 400 },
       );
     }
 
@@ -39,7 +38,7 @@ export async function POST(req: NextRequest) {
       );
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
-        return NextResponse.json({ error: "Credenciais inválidas no Supabase Auth." }, { status: 401 });
+        return NextResponse.json({ error: "E-mail ou senha inválidos no Supabase Auth." }, { status: 401 });
       }
       const token = createSignedSessionToken(email);
       const res = NextResponse.json({ ok: true, email, token, mode: "supabase" });
@@ -55,7 +54,7 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    if (!verifyLocalCredentials(email, password)) {
+    if (!authenticateLocalUser(email, password)) {
       return NextResponse.json({ error: "E-mail ou senha inválidos." }, { status: 401 });
     }
 

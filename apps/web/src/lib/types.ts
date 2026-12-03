@@ -98,8 +98,20 @@ export interface ExamDTO {
   releaseLevel: ReleaseLevel;
   releaseAt: string | null;
   items: ExamQuestionItemDTO[];
+  isSharedGroup?: boolean;
+  canViewColleagueQuestions?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ExamGroupDTO {
+  id: string;
+  examId: string;
+  ownerEmail: string;
+  inviteCode: string;
+  shareQuestionsVisible: boolean;
+  members: string[];
+  createdAt: string;
 }
 
 export interface PrintVariationDTO {

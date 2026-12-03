@@ -19,7 +19,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (!parsed.success) {
       return NextResponse.json({ error: "Dados da turma inválidos." }, { status: 400 });
     }
-    const updated = await updateClass(params.id, parsed.data);
+    const updated = await updateClass(params.id, user.email, parsed.data);
     if (!updated) return NextResponse.json({ error: "Turma não encontrada." }, { status: 404 });
     return NextResponse.json({ classGroup: updated });
   } catch (err) {
@@ -34,7 +34,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const ok = await deleteClass(params.id);
+  const ok = await deleteClass(params.id, user.email);
   if (!ok) return NextResponse.json({ error: "Turma não encontrada." }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

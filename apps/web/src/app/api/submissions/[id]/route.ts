@@ -12,7 +12,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       discursiveScore?: number;
       status?: "pending_review" | "confirmed";
     };
-    const updated = await updateSubmissionManual(params.id, {
+    const updated = await updateSubmissionManual(params.id, user.email, {
       studentId: body.studentId,
       discursiveScore: body.discursiveScore,
       status: body.status,

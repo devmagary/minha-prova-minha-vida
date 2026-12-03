@@ -3,10 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
 import { createLayoutFromPreset } from "@mpmv/core";
-import { getAllowedTeacherEmail } from "./auth";
+import {
+  getAllowedTeacherEmail,
+  hashPasswordScrypt,
+  verifyLocalCredentials,
+  verifyPasswordScrypt,
+} from "./auth";
 import type {
   ClassDTO,
   ExamDTO,
+  ExamGroupDTO,
   ExamQuestionItemDTO,
   GradingSubmissionDTO,
   PrintJobDTO,
@@ -14,6 +20,13 @@ import type {
   QuestionDTO,
   StudentDTO,
 } from "./types";
+
+export interface LocalUserRecord {
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  createdAt: string;
+}
 
 interface LocalDatabaseState {
   questions: QuestionDTO[];
@@ -24,6 +37,8 @@ interface LocalDatabaseState {
   printVariations: PrintVariationDTO[];
   submissions: GradingSubmissionDTO[];
   quotas?: Record<string, { pdfCount: number; omrCount: number }>;
+  users?: LocalUserRecord[];
+  examGroups?: ExamGroupDTO[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".local-storage");
@@ -289,13 +304,99 @@ function readLocalState(): LocalDatabaseState {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+  let state: LocalDatabaseState;
   if (!fs.existsSync(DATA_FILE)) {
-    const seed = createInitialSeed();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(seed, null, 2), "utf8");
-    return seed;
+    state = createInitialSeed();
+  } else {
+    const raw = fs.readFileSync(DATA_FILE, "utf8");
+    state = JSON.parse(raw) as LocalDatabaseState;
   }
-  const raw = fs.readFileSync(DATA_FILE, "utf8");
-  return JSON.parse(raw) as LocalDatabaseState;
+
+  let mutated = false;
+  if (!Array.isArray(state.examGroups)) {
+    state.examGroups = [];
+    mutated = true;
+  }
+  if (!Array.isArray(state.users)) {
+    state.users = [];
+    mutated = true;
+  }
+  const defaultEmail = getAllowedTeacherEmail();
+  if (!state.users.some((u) => u.email.toLowerCase() === defaultEmail)) {
+    const defaultPass = (process.env.LOCAL_TEACHER_PASSWORD || "dev-local-123").trim();
+    state.users.push({
+      email: defaultEmail,
+      displayName: "Professor Principal",
+      passwordHash: hashPasswordScrypt(defaultPass),
+      createdAt: new Date().toISOString(),
+    });
+    mutated = true;
+  }
+  if (!fs.existsSync(DATA_FILE) || mutated) {
+    writeLocalState(state);
+  }
+  return state;
+}
+
+export async function registerLocalUser(input: {
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<{ email: string; displayName: string }> {
+  const email = input.email.trim().toLowerCase();
+  const displayName = (input.displayName || email.split("@")[0] || "Professor").trim();
+  const state = readLocalState();
+  const users = state.users ?? [];
+  if (users.some((u) => u.email.toLowerCase() === email)) {
+    throw new Error("Este e-mail já está cadastrado.");
+  }
+  const passwordHash = hashPasswordScrypt(input.password);
+  users.push({
+    email,
+    displayName,
+    passwordHash,
+    createdAt: new Date().toISOString(),
+  });
+  state.users = users;
+  writeLocalState(state);
+
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    await pool.query(
+      `INSERT INTO public.teacher_profiles (email, display_name, is_verified)
+       VALUES ($1, $2, false)
+       ON CONFLICT (email) DO NOTHING`,
+      [email, displayName],
+    );
+  }
+  return { email, displayName };
+}
+
+export function authenticateLocalUser(email: string, password: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  const state = readLocalState();
+  const user = (state.users ?? []).find((u) => u.email.toLowerCase() === normalized);
+  if (user) {
+    return verifyPasswordScrypt(password, user.passwordHash);
+  }
+  return verifyLocalCredentials(normalized, password);
+}
+
+export function resetLocalUserPassword(email: string, newPassword?: string): { updated: boolean } {
+  const normalized = email.trim().toLowerCase();
+  const state = readLocalState();
+  const users = state.users ?? [];
+  const idx = users.findIndex((u) => u.email.toLowerCase() === normalized);
+  if (idx < 0 || !newPassword || newPassword.length < 6) {
+    return { updated: false };
+  }
+  users[idx] = {
+    ...users[idx]!,
+    passwordHash: hashPasswordScrypt(newPassword),
+  };
+  state.users = users;
+  writeLocalState(state);
+  return { updated: true };
 }
 
 function writeLocalState(state: LocalDatabaseState): void {
@@ -311,16 +412,47 @@ function makeShortCode(): string {
   return `Q${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 }
 
-export async function listQuestions(filter?: {
-  q?: string;
-  type?: string;
-  level?: string;
-  subject?: string;
-}): Promise<QuestionDTO[]> {
+export async function listQuestions(
+  ownerEmail: string,
+  filter?: {
+    q?: string;
+    type?: string;
+    level?: string;
+    subject?: string;
+    scope?: "mine" | "group" | "all";
+  },
+): Promise<QuestionDTO[]> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
+  const scope = filter?.scope || "mine";
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const clauses: string[] = [];
-    const params: unknown[] = [];
+    const params: unknown[] = [normalizedOwner];
+    if (scope === "mine") {
+      clauses.push(`lower(owner_email) = $1`);
+    } else if (scope === "group") {
+      clauses.push(
+        `lower(owner_email) <> $1 AND EXISTS (
+          SELECT 1 FROM public.exam_questions eq
+          JOIN public.exam_groups eg ON eg.exam_id = eq.exam_id
+          JOIN public.exam_group_members egm ON egm.group_id = eg.id
+          WHERE eq.question_id = public.questions.id
+            AND eg.share_questions_visible = true
+            AND lower(egm.member_email) = $1
+        )`,
+      );
+    } else {
+      clauses.push(
+        `(lower(owner_email) = $1 OR EXISTS (
+          SELECT 1 FROM public.exam_questions eq
+          JOIN public.exam_groups eg ON eg.exam_id = eq.exam_id
+          JOIN public.exam_group_members egm ON egm.group_id = eg.id
+          WHERE eq.question_id = public.questions.id
+            AND eg.share_questions_visible = true
+            AND lower(egm.member_email) = $1
+        ))`,
+      );
+    }
     if (filter?.type) {
       params.push(filter.type);
       clauses.push(`type = $${params.length}`);
@@ -337,7 +469,7 @@ export async function listQuestions(filter?: {
       params.push(`%${filter.q}%`);
       clauses.push(`(stem_text ILIKE $${params.length} OR short_code ILIKE $${params.length})`);
     }
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const whereSql = `WHERE ${clauses.join(" AND ")}`;
     const { rows } = await pool.query(
       `SELECT id, short_code, owner_email, type, language, level, author, year, courses, subjects, stem_text, stem_doc, options, discursive_lines, drawing_box_lines, tf_scoring_default, created_at, updated_at
        FROM public.questions ${whereSql} ORDER BY created_at DESC LIMIT 300`,
@@ -366,7 +498,26 @@ export async function listQuestions(filter?: {
   }
 
   const state = readLocalState();
+  const visibleSharedQuestionIds = new Set<string>();
+  if (scope !== "mine") {
+    const groups = (state.examGroups ?? []).filter(
+      (g) => g.shareQuestionsVisible && g.members.some((m) => m.toLowerCase() === normalizedOwner),
+    );
+    for (const g of groups) {
+      const ex = state.exams.find((e) => e.id === g.examId);
+      if (ex) {
+        for (const it of ex.items) visibleSharedQuestionIds.add(it.questionId);
+      }
+    }
+  }
+
   return state.questions.filter((item) => {
+    const isOwn = item.ownerEmail.toLowerCase() === normalizedOwner;
+    const isShared = visibleSharedQuestionIds.has(item.id) && !isOwn;
+    if (scope === "mine" && !isOwn) return false;
+    if (scope === "group" && !isShared) return false;
+    if (scope === "all" && !isOwn && !isShared) return false;
+
     if (filter?.type && item.type !== filter.type) return false;
     if (filter?.level && item.level !== filter.level) return false;
     if (filter?.subject && !item.subjects.some((s) => s.toLowerCase().includes(filter.subject!.toLowerCase()))) {
@@ -429,14 +580,19 @@ export async function createQuestion(
   return record;
 }
 
-export async function updateQuestion(id: string, patch: Partial<QuestionDTO>): Promise<QuestionDTO | null> {
+export async function updateQuestion(
+  id: string,
+  ownerEmail: string,
+  patch: Partial<QuestionDTO>,
+): Promise<QuestionDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const existing = (await listQuestions()).find((q) => q.id === id);
+    const existing = (await listQuestions(normalizedOwner, { scope: "mine" })).find((q) => q.id === id);
     if (!existing) return null;
-    const merged: QuestionDTO = { ...existing, ...patch, id, updatedAt: new Date().toISOString() };
+    const merged: QuestionDTO = { ...existing, ...patch, id, ownerEmail: existing.ownerEmail, updatedAt: new Date().toISOString() };
     await pool.query(
-      `UPDATE public.questions SET type=$2, language=$3, level=$4, author=$5, year=$6, courses=$7, subjects=$8, stem_text=$9, stem_doc=$10, options=$11, discursive_lines=$12, drawing_box_lines=$13, tf_scoring_default=$14, updated_at=now() WHERE id=$1`,
+      `UPDATE public.questions SET type=$2, language=$3, level=$4, author=$5, year=$6, courses=$7, subjects=$8, stem_text=$9, stem_doc=$10, options=$11, discursive_lines=$12, drawing_box_lines=$13, tf_scoring_default=$14, updated_at=now() WHERE id=$1 AND lower(owner_email)=$15`,
       [
         id,
         merged.type,
@@ -452,40 +608,49 @@ export async function updateQuestion(id: string, patch: Partial<QuestionDTO>): P
         merged.discursiveLines,
         merged.drawingBoxLines,
         merged.tfScoringDefault,
+        normalizedOwner,
       ],
     );
     return merged;
   }
 
   const state = readLocalState();
-  const idx = state.questions.findIndex((q) => q.id === id);
+  const idx = state.questions.findIndex((q) => q.id === id && q.ownerEmail.toLowerCase() === normalizedOwner);
   if (idx < 0) return null;
   const current = state.questions[idx]!;
-  const updated: QuestionDTO = { ...current, ...patch, id, updatedAt: new Date().toISOString() };
+  const updated: QuestionDTO = { ...current, ...patch, id, ownerEmail: current.ownerEmail, updatedAt: new Date().toISOString() };
   state.questions[idx] = updated;
   writeLocalState(state);
   return updated;
 }
 
-export async function deleteQuestion(id: string): Promise<boolean> {
+export async function deleteQuestion(id: string, ownerEmail: string): Promise<boolean> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const res = await pool.query(`DELETE FROM public.questions WHERE id=$1`, [id]);
+    const res = await pool.query(`DELETE FROM public.questions WHERE id=$1 AND lower(owner_email)=$2`, [
+      id,
+      normalizedOwner,
+    ]);
     return (res.rowCount ?? 0) > 0;
   }
   const state = readLocalState();
   const prevLen = state.questions.length;
-  state.questions = state.questions.filter((q) => q.id !== id);
+  state.questions = state.questions.filter(
+    (q) => !(q.id === id && q.ownerEmail.toLowerCase() === normalizedOwner),
+  );
   writeLocalState(state);
   return state.questions.length < prevLen;
 }
 
-export async function listClasses(): Promise<Array<ClassDTO & { studentCount: number }>> {
+export async function listClasses(ownerEmail: string): Promise<Array<ClassDTO & { studentCount: number }>> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
       `SELECT c.*, (SELECT count(*) FROM public.students s WHERE s.class_id = c.id AND NOT s.archived)::int AS student_count
-       FROM public.classes c ORDER BY c.created_at DESC`,
+       FROM public.classes c WHERE lower(c.owner_email) = $1 ORDER BY c.created_at DESC`,
+      [normalizedOwner],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -500,10 +665,12 @@ export async function listClasses(): Promise<Array<ClassDTO & { studentCount: nu
   }
 
   const state = readLocalState();
-  return state.classes.map((c) => ({
-    ...c,
-    studentCount: state.students.filter((s) => s.classId === c.id && !s.archived).length,
-  }));
+  return state.classes
+    .filter((c) => c.ownerEmail.toLowerCase() === normalizedOwner)
+    .map((c) => ({
+      ...c,
+      studentCount: state.students.filter((s) => s.classId === c.id && !s.archived).length,
+    }));
 }
 
 export async function createClass(input: {
@@ -536,12 +703,15 @@ export async function createClass(input: {
   return record;
 }
 
-export async function listStudentsByClass(classId: string): Promise<StudentDTO[]> {
+export async function listStudentsByClass(classId: string, ownerEmail: string): Promise<StudentDTO[]> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
-      `SELECT * FROM public.students WHERE class_id=$1 AND NOT archived ORDER BY full_name ASC`,
-      [classId],
+      `SELECT s.* FROM public.students s
+       JOIN public.classes c ON c.id = s.class_id
+       WHERE s.class_id=$1 AND lower(c.owner_email)=$2 AND NOT s.archived ORDER BY s.full_name ASC`,
+      [classId, normalizedOwner],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -554,13 +724,21 @@ export async function listStudentsByClass(classId: string): Promise<StudentDTO[]
     }));
   }
   const state = readLocalState();
+  const cls = state.classes.find((c) => c.id === classId && c.ownerEmail.toLowerCase() === normalizedOwner);
+  if (!cls) return [];
   return state.students.filter((s) => s.classId === classId && !s.archived);
 }
 
-export async function listAllStudents(): Promise<StudentDTO[]> {
+export async function listAllStudents(ownerEmail: string): Promise<StudentDTO[]> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const { rows } = await pool.query(`SELECT * FROM public.students WHERE NOT archived ORDER BY full_name ASC`);
+    const { rows } = await pool.query(
+      `SELECT s.* FROM public.students s
+       JOIN public.classes c ON c.id = s.class_id
+       WHERE lower(c.owner_email)=$1 AND NOT s.archived ORDER BY s.full_name ASC`,
+      [normalizedOwner],
+    );
     return rows.map((r) => ({
       id: r.id,
       classId: r.class_id,
@@ -571,16 +749,27 @@ export async function listAllStudents(): Promise<StudentDTO[]> {
       createdAt: new Date(r.created_at).toISOString(),
     }));
   }
-  return readLocalState().students.filter((s) => !s.archived);
+  const state = readLocalState();
+  const ownClassIds = new Set(
+    state.classes.filter((c) => c.ownerEmail.toLowerCase() === normalizedOwner).map((c) => c.id),
+  );
+  return state.students.filter((s) => ownClassIds.has(s.classId) && !s.archived);
 }
 
 export async function upsertStudentsBulk(
   classId: string,
+  ownerEmail: string,
   entries: Array<{ enrollmentCode: string; fullName: string; lookupPin?: string | null }>,
 ): Promise<StudentDTO[]> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const now = new Date().toISOString();
   const pool = await getPgPoolIfReachable();
   if (pool) {
+    const { rows: clsRows } = await pool.query(
+      `SELECT id FROM public.classes WHERE id=$1 AND lower(owner_email)=$2`,
+      [classId, normalizedOwner],
+    );
+    if (!clsRows[0]) throw new Error("Turma não encontrada para este professor.");
     const results: StudentDTO[] = [];
     for (const item of entries) {
       const id = crypto.randomUUID();
@@ -607,6 +796,8 @@ export async function upsertStudentsBulk(
   }
 
   const state = readLocalState();
+  const cls = state.classes.find((c) => c.id === classId && c.ownerEmail.toLowerCase() === normalizedOwner);
+  if (!cls) throw new Error("Turma não encontrada para este professor.");
   const addedOrUpdated: StudentDTO[] = [];
   for (const item of entries) {
     const code = item.enrollmentCode.trim();
@@ -642,31 +833,110 @@ export async function upsertStudentsBulk(
   return addedOrUpdated;
 }
 
-export async function listExams(): Promise<ExamDTO[]> {
+function maskQuestionIfColleagueHidden(
+  question: QuestionDTO | undefined,
+  requesterEmail: string,
+  shareQuestionsVisible: boolean,
+  internalUnmasked = false,
+): QuestionDTO | undefined {
+  if (!question) return undefined;
+  if (internalUnmasked) return question;
+  if (question.ownerEmail.toLowerCase() === requesterEmail.toLowerCase()) return question;
+  if (shareQuestionsVisible) return question;
+  return {
+    ...question,
+    stemText: "Questão privada do colega (visualização oculta por padrão)",
+    stemDoc: { type: "doc", content: [] },
+    options: [],
+  };
+}
+
+export async function listExams(
+  ownerEmail: string,
+  scope: "all" | "mine" | "group" = "all",
+): Promise<ExamDTO[]> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const { rows } = await pool.query(`SELECT * FROM public.exams ORDER BY created_at DESC`);
+    let querySql = `
+      SELECT DISTINCT e.id, e.created_at FROM public.exams e
+      LEFT JOIN public.exam_groups eg ON eg.exam_id = e.id
+      LEFT JOIN public.exam_group_members egm ON egm.group_id = eg.id
+      WHERE `;
+    if (scope === "mine") {
+      querySql += `lower(e.owner_email) = $1`;
+    } else if (scope === "group") {
+      querySql += `eg.id IS NOT NULL AND (lower(e.owner_email) = $1 OR lower(egm.member_email) = $1)`;
+    } else {
+      querySql += `lower(e.owner_email) = $1 OR lower(egm.member_email) = $1`;
+    }
+    querySql += ` ORDER BY e.created_at DESC`;
+    const { rows } = await pool.query(querySql, [normalizedOwner]);
     const exams: ExamDTO[] = [];
     for (const r of rows) {
-      const full = await getExamById(r.id);
+      const full = await getExamById(r.id, normalizedOwner);
       if (full) exams.push(full);
     }
     return exams;
   }
+
   const state = readLocalState();
   const qMap = new Map(state.questions.map((q) => [q.id, q]));
-  return state.exams.map((e) => ({
-    ...e,
-    items: e.items.map((it) => ({ ...it, question: qMap.get(it.questionId) })),
-  }));
+  const groupsByExam = new Map((state.examGroups ?? []).map((g) => [g.examId, g]));
+
+  return state.exams
+    .filter((e) => {
+      const isOwner = e.ownerEmail.toLowerCase() === normalizedOwner;
+      const group = groupsByExam.get(e.id);
+      const isMember = Boolean(group?.members.some((m) => m.toLowerCase() === normalizedOwner));
+      if (scope === "mine") return isOwner;
+      if (scope === "group") return Boolean(group) && (isOwner || isMember);
+      return isOwner || isMember;
+    })
+    .map((e) => {
+      const group = groupsByExam.get(e.id);
+      const canView = group ? group.shareQuestionsVisible || e.ownerEmail.toLowerCase() === normalizedOwner : true;
+      return {
+        ...e,
+        isSharedGroup: Boolean(group),
+        canViewColleagueQuestions: canView,
+        items: e.items.map((it) => ({
+          ...it,
+          question: maskQuestionIfColleagueHidden(
+            qMap.get(it.questionId),
+            normalizedOwner,
+            group?.shareQuestionsVisible ?? false,
+          ),
+        })),
+      };
+    });
 }
 
-export async function getExamById(id: string): Promise<ExamDTO | null> {
+export async function getExamById(
+  id: string,
+  ownerEmail: string,
+  options?: { internalUnmasked?: boolean },
+): Promise<ExamDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const { rows } = await pool.query(`SELECT * FROM public.exams WHERE id=$1`, [id]);
+    const { rows } = await pool.query(
+      `SELECT e.*, eg.id AS group_id, eg.share_questions_visible,
+              EXISTS(
+                SELECT 1 FROM public.exam_group_members egm
+                WHERE egm.group_id = eg.id AND lower(egm.member_email) = $2
+              ) AS is_member
+       FROM public.exams e
+       LEFT JOIN public.exam_groups eg ON eg.exam_id = e.id
+       WHERE e.id=$1`,
+      [id, normalizedOwner],
+    );
     const r = rows[0];
     if (!r) return null;
+    const isOwner = String(r.owner_email || "").toLowerCase() === normalizedOwner;
+    if (!isOwner && !r.is_member) return null;
+
+    const shareVisible = Boolean(r.share_questions_visible);
     const { rows: itemRows } = await pool.query(
       `SELECT eq.*, q.short_code, q.owner_email as q_owner, q.type, q.language, q.level, q.author, q.year, q.courses, q.subjects, q.stem_text, q.stem_doc, q.options, q.discursive_lines as q_disc, q.drawing_box_lines as q_draw, q.tf_scoring_default, q.created_at as q_ca, q.updated_at as q_ua
        FROM public.exam_questions eq JOIN public.questions q ON q.id = eq.question_id WHERE eq.exam_id=$1 ORDER BY eq.position ASC`,
@@ -684,18 +954,12 @@ export async function getExamById(id: string): Promise<ExamDTO | null> {
       layoutConfig: r.layout_config,
       releaseLevel: r.release_level,
       releaseAt: r.release_at ? new Date(r.release_at).toISOString() : null,
+      isSharedGroup: Boolean(r.group_id),
+      canViewColleagueQuestions: r.group_id ? shareVisible || isOwner : true,
       createdAt: new Date(r.created_at).toISOString(),
       updatedAt: new Date(r.updated_at).toISOString(),
-      items: itemRows.map((ir) => ({
-        id: ir.id,
-        examId: ir.exam_id,
-        questionId: ir.question_id,
-        position: ir.position,
-        points: Number(ir.points),
-        pointsLocked: ir.points_locked,
-        discursiveLines: ir.discursive_lines,
-        drawingBoxLines: ir.drawing_box_lines,
-        question: {
+      items: itemRows.map((ir) => {
+        const rawQ: QuestionDTO = {
           id: ir.question_id,
           shortCode: ir.short_code,
           ownerEmail: ir.q_owner,
@@ -714,18 +978,50 @@ export async function getExamById(id: string): Promise<ExamDTO | null> {
           tfScoringDefault: ir.tf_scoring_default,
           createdAt: new Date(ir.q_ca).toISOString(),
           updatedAt: new Date(ir.q_ua).toISOString(),
-        },
-      })),
+        };
+        return {
+          id: ir.id,
+          examId: ir.exam_id,
+          questionId: ir.question_id,
+          position: ir.position,
+          points: Number(ir.points),
+          pointsLocked: ir.points_locked,
+          discursiveLines: ir.discursive_lines,
+          drawingBoxLines: ir.drawing_box_lines,
+          question: maskQuestionIfColleagueHidden(
+            rawQ,
+            normalizedOwner,
+            shareVisible,
+            Boolean(options?.internalUnmasked && isOwner),
+          ),
+        };
+      }),
     };
   }
 
   const state = readLocalState();
   const exam = state.exams.find((e) => e.id === id);
   if (!exam) return null;
+  const group = (state.examGroups ?? []).find((g) => g.examId === exam.id);
+  const isOwner = exam.ownerEmail.toLowerCase() === normalizedOwner;
+  const isMember = Boolean(group?.members.some((m) => m.toLowerCase() === normalizedOwner));
+  if (!isOwner && !isMember) return null;
+
   const qMap = new Map(state.questions.map((q) => [q.id, q]));
+  const shareVisible = group?.shareQuestionsVisible ?? false;
   return {
     ...exam,
-    items: exam.items.map((it) => ({ ...it, question: qMap.get(it.questionId) })),
+    isSharedGroup: Boolean(group),
+    canViewColleagueQuestions: group ? shareVisible || isOwner : true,
+    items: exam.items.map((it) => ({
+      ...it,
+      question: maskQuestionIfColleagueHidden(
+        qMap.get(it.questionId),
+        normalizedOwner,
+        shareVisible,
+        Boolean(options?.internalUnmasked && isOwner),
+      ),
+    })),
   };
 }
 
@@ -788,7 +1084,12 @@ export async function createExam(input: {
   return exam;
 }
 
-export async function updateExam(id: string, patch: Partial<ExamDTO>): Promise<ExamDTO | null> {
+export async function updateExam(
+  id: string,
+  ownerEmail: string,
+  patch: Partial<ExamDTO>,
+): Promise<ExamDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const cleanItems = patch.items?.map((it, idx) => ({
     id: it.id || crypto.randomUUID(),
     examId: id,
@@ -802,29 +1103,35 @@ export async function updateExam(id: string, patch: Partial<ExamDTO>): Promise<E
 
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const current = await getExamById(id);
+    const current = await getExamById(id, normalizedOwner);
     if (!current) return null;
+    const isOwner = current.ownerEmail.toLowerCase() === normalizedOwner;
+    if (!isOwner && !current.isSharedGroup) return null;
     const merged: ExamDTO = {
       ...current,
-      ...patch,
+      ...(isOwner ? patch : { items: patch.items }),
       id,
+      ownerEmail: current.ownerEmail,
       items: cleanItems ?? current.items,
       updatedAt: new Date().toISOString(),
     };
-    await pool.query(
-      `UPDATE public.exams SET title=$2, grading_mode=$3, target_total_score=$4, tf_scoring_mode=$5, header_config=$6, layout_config=$7, release_level=$8, release_at=$9, updated_at=now() WHERE id=$1`,
-      [
-        id,
-        merged.title,
-        merged.gradingMode,
-        merged.targetTotalScore,
-        merged.tfScoringMode,
-        JSON.stringify(merged.headerConfig),
-        JSON.stringify(merged.layoutConfig),
-        merged.releaseLevel,
-        merged.releaseAt,
-      ],
-    );
+    if (isOwner) {
+      await pool.query(
+        `UPDATE public.exams SET title=$2, grading_mode=$3, target_total_score=$4, tf_scoring_mode=$5, header_config=$6, layout_config=$7, release_level=$8, release_at=$9, updated_at=now() WHERE id=$1 AND lower(owner_email)=$10`,
+        [
+          id,
+          merged.title,
+          merged.gradingMode,
+          merged.targetTotalScore,
+          merged.tfScoringMode,
+          JSON.stringify(merged.headerConfig),
+          JSON.stringify(merged.layoutConfig),
+          merged.releaseLevel,
+          merged.releaseAt,
+          normalizedOwner,
+        ],
+      );
+    }
     if (cleanItems) {
       await pool.query(`DELETE FROM public.exam_questions WHERE exam_id=$1`, [id]);
       for (const it of cleanItems) {
@@ -835,23 +1142,29 @@ export async function updateExam(id: string, patch: Partial<ExamDTO>): Promise<E
         );
       }
     }
-    return getExamById(id);
+    return getExamById(id, normalizedOwner);
   }
 
   const state = readLocalState();
   const idx = state.exams.findIndex((e) => e.id === id);
   if (idx < 0) return null;
   const current = state.exams[idx]!;
+  const group = (state.examGroups ?? []).find((g) => g.examId === id);
+  const isOwner = current.ownerEmail.toLowerCase() === normalizedOwner;
+  const isMember = Boolean(group?.members.some((m) => m.toLowerCase() === normalizedOwner));
+  if (!isOwner && !isMember) return null;
+
   const updated: ExamDTO = {
     ...current,
-    ...patch,
+    ...(isOwner ? patch : { items: patch.items }),
     id,
+    ownerEmail: current.ownerEmail,
     items: cleanItems ?? current.items,
     updatedAt: new Date().toISOString(),
   };
   state.exams[idx] = updated;
   writeLocalState(state);
-  return getExamById(id);
+  return getExamById(id, normalizedOwner);
 }
 
 export async function savePrintJobWithVariations(
@@ -906,12 +1219,16 @@ export async function savePrintJobWithVariations(
   writeLocalState(state);
 }
 
-export async function listPrintJobs(): Promise<Array<PrintJobDTO & { submissionCount: number }>> {
+export async function listPrintJobs(
+  ownerEmail: string,
+): Promise<Array<PrintJobDTO & { submissionCount: number }>> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
       `SELECT pj.*, (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id)::int AS sub_count
-       FROM public.print_jobs pj ORDER BY pj.created_at DESC`,
+       FROM public.print_jobs pj WHERE lower(pj.owner_email) = $1 ORDER BY pj.created_at DESC`,
+      [normalizedOwner],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -934,23 +1251,29 @@ export async function listPrintJobs(): Promise<Array<PrintJobDTO & { submissionC
     }));
   }
   const state = readLocalState();
-  return state.printJobs.map((j) => {
-    const varIds = new Set(state.printVariations.filter((v) => v.printJobId === j.id).map((v) => v.id));
-    const submissionCount = state.submissions.filter((s) => varIds.has(s.variationId)).length;
-    return { ...j, submissionCount };
-  });
+  return state.printJobs
+    .filter((j) => j.ownerEmail.toLowerCase() === normalizedOwner)
+    .map((j) => {
+      const varIds = new Set(state.printVariations.filter((v) => v.printJobId === j.id).map((v) => v.id));
+      const submissionCount = state.submissions.filter((s) => varIds.has(s.variationId)).length;
+      return { ...j, submissionCount };
+    });
 }
 
-export async function getPrintJobDetails(jobIdOrCode: string): Promise<{
+export async function getPrintJobDetails(
+  jobIdOrCode: string,
+  ownerEmail: string,
+): Promise<{
   job: PrintJobDTO;
   variations: PrintVariationDTO[];
   submissions: GradingSubmissionDTO[];
 } | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
-      `SELECT * FROM public.print_jobs WHERE id::text = $1 OR lower(public_job_code) = lower($1) LIMIT 1`,
-      [jobIdOrCode],
+      `SELECT * FROM public.print_jobs WHERE (id::text = $1 OR lower(public_job_code) = lower($1)) AND lower(owner_email) = $2 LIMIT 1`,
+      [jobIdOrCode, normalizedOwner],
     );
     const r = rows[0];
     if (!r) return null;
@@ -1019,7 +1342,9 @@ export async function getPrintJobDetails(jobIdOrCode: string): Promise<{
 
   const state = readLocalState();
   const job = state.printJobs.find(
-    (j) => j.id === jobIdOrCode || j.publicJobCode.toLowerCase() === jobIdOrCode.toLowerCase(),
+    (j) =>
+      j.ownerEmail.toLowerCase() === normalizedOwner &&
+      (j.id === jobIdOrCode || j.publicJobCode.toLowerCase() === jobIdOrCode.toLowerCase()),
   );
   if (!job) return null;
   const variations = state.printVariations.filter((v) => v.printJobId === job.id);
@@ -1043,10 +1368,11 @@ export async function getPrintJobDetails(jobIdOrCode: string): Promise<{
 
 export async function updateJobReleasePolicy(
   jobIdOrCode: string,
+  ownerEmail: string,
   releaseLevel: PrintJobDTO["releaseLevel"],
   releaseAt: string | null,
 ): Promise<PrintJobDTO | null> {
-  const details = await getPrintJobDetails(jobIdOrCode);
+  const details = await getPrintJobDetails(jobIdOrCode, ownerEmail);
   if (!details) return null;
 
   const pool = await getPgPoolIfReachable();
@@ -1116,6 +1442,7 @@ export async function upsertGradingSubmission(
 
 export async function updateSubmissionManual(
   submissionId: string,
+  ownerEmail: string,
   patch: {
     studentId?: string | null;
     discursiveScore?: number;
@@ -1123,9 +1450,13 @@ export async function updateSubmissionManual(
     manualOverrides?: Record<string, unknown>;
   },
 ): Promise<GradingSubmissionDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const { rows } = await pool.query(`SELECT * FROM public.grading_submissions WHERE id=$1`, [submissionId]);
+    const { rows } = await pool.query(
+      `SELECT * FROM public.grading_submissions WHERE id=$1 AND lower(owner_email)=$2`,
+      [submissionId, normalizedOwner],
+    );
     const r = rows[0];
     if (!r) return null;
     const disc = patch.discursiveScore !== undefined ? patch.discursiveScore : Number(r.discursive_score);
@@ -1134,8 +1465,8 @@ export async function updateSubmissionManual(
     const stId = patch.studentId !== undefined ? patch.studentId : r.student_id;
     const status = patch.status ?? r.status;
     await pool.query(
-      `UPDATE public.grading_submissions SET student_id=$2, discursive_score=$3, final_score=$4, status=$5 WHERE id=$1`,
-      [submissionId, stId, disc, finalScore, status],
+      `UPDATE public.grading_submissions SET student_id=$2, discursive_score=$3, final_score=$4, status=$5 WHERE id=$1 AND lower(owner_email)=$6`,
+      [submissionId, stId, disc, finalScore, status, normalizedOwner],
     );
     return {
       id: r.id,
@@ -1157,7 +1488,9 @@ export async function updateSubmissionManual(
   }
 
   const state = readLocalState();
-  const idx = state.submissions.findIndex((s) => s.id === submissionId);
+  const idx = state.submissions.findIndex(
+    (s) => s.id === submissionId && s.ownerEmail.toLowerCase() === normalizedOwner,
+  );
   if (idx < 0) return null;
   const prev = state.submissions[idx]!;
   const disc = patch.discursiveScore !== undefined ? patch.discursiveScore : prev.discursiveScore;
@@ -1189,18 +1522,22 @@ export async function lookupVariationForStudentPortal(variationCode: string): Pr
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
-      `SELECT pv.print_job_id FROM public.print_variations pv WHERE lower(pv.variation_code) = $1 LIMIT 1`,
+      `SELECT pv.print_job_id, pj.owner_email
+       FROM public.print_variations pv
+       JOIN public.print_jobs pj ON pj.id = pv.print_job_id
+       WHERE lower(pv.variation_code) = $1 LIMIT 1`,
       [norm],
     );
     const jobId = rows[0]?.print_job_id as string | undefined;
-    if (!jobId) return null;
-    const details = await getPrintJobDetails(jobId);
+    const jobOwnerEmail = rows[0]?.owner_email as string | undefined;
+    if (!jobId || !jobOwnerEmail) return null;
+    const details = await getPrintJobDetails(jobId, jobOwnerEmail);
     if (!details) return null;
     const variation = details.variations.find((v) => v.variationCode.toLowerCase() === norm);
     if (!variation) return null;
     const submission = details.submissions.find((s) => s.variationId === variation.id) ?? null;
     const effStudentId = submission?.studentId || variation.studentId;
-    const students = await listAllStudents();
+    const students = await listAllStudents(jobOwnerEmail);
     const student = effStudentId ? students.find((s) => s.id === effStudentId) ?? null : null;
     return { job: details.job, variation, submission, student };
   }
@@ -1216,37 +1553,46 @@ export async function lookupVariationForStudentPortal(variationCode: string): Pr
   return { job, variation, submission, student };
 }
 
-export async function deleteExam(id: string): Promise<boolean> {
+export async function deleteExam(id: string, ownerEmail: string): Promise<boolean> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const res = await pool.query(`DELETE FROM public.exams WHERE id=$1`, [id]);
+    const res = await pool.query(`DELETE FROM public.exams WHERE id=$1 AND lower(owner_email)=$2`, [
+      id,
+      normalizedOwner,
+    ]);
     return (res.rowCount ?? 0) > 0;
   }
   const state = readLocalState();
   const prevLen = state.exams.length;
-  state.exams = state.exams.filter((e) => e.id !== id);
-  // Preserva lotes ja gerados desvinculando apenas examId
-  state.printJobs = state.printJobs.map((pj) =>
-    pj.examId === id ? { ...pj, examId: null } : pj,
-  );
-  writeLocalState(state);
+  state.exams = state.exams.filter((e) => !(e.id === id && e.ownerEmail.toLowerCase() === normalizedOwner));
+  if (state.exams.length < prevLen) {
+    state.examGroups = (state.examGroups ?? []).filter((g) => g.examId !== id);
+    // Preserva lotes ja gerados desvinculando apenas examId
+    state.printJobs = state.printJobs.map((pj) =>
+      pj.examId === id ? { ...pj, examId: null } : pj,
+    );
+    writeLocalState(state);
+  }
   return state.exams.length < prevLen;
 }
 
 export async function updateClass(
   id: string,
+  ownerEmail: string,
   patch: { name?: string; period?: string; institution?: string },
 ): Promise<ClassDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
       `UPDATE public.classes
-       SET name = coalesce($2, name),
-           period = coalesce($3, period),
-           institution = coalesce($4, institution),
+       SET name = coalesce($3, name),
+           period = coalesce($4, period),
+           institution = coalesce($5, institution),
            updated_at = now()
-       WHERE id = $1 RETURNING *`,
-      [id, patch.name ?? null, patch.period ?? null, patch.institution ?? null],
+       WHERE id = $1 AND lower(owner_email) = $2 RETURNING *`,
+      [id, normalizedOwner, patch.name ?? null, patch.period ?? null, patch.institution ?? null],
     );
     const r = rows[0];
     if (!r) return null;
@@ -1262,7 +1608,7 @@ export async function updateClass(
   }
 
   const state = readLocalState();
-  const idx = state.classes.findIndex((c) => c.id === id);
+  const idx = state.classes.findIndex((c) => c.id === id && c.ownerEmail.toLowerCase() === normalizedOwner);
   if (idx < 0) return null;
   const cur = state.classes[idx]!;
   const updated: ClassDTO = {
@@ -1277,27 +1623,40 @@ export async function updateClass(
   return updated;
 }
 
-export async function deleteClass(id: string): Promise<boolean> {
+export async function deleteClass(id: string, ownerEmail: string): Promise<boolean> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const res = await pool.query(`DELETE FROM public.classes WHERE id=$1`, [id]);
+    const res = await pool.query(`DELETE FROM public.classes WHERE id=$1 AND lower(owner_email)=$2`, [
+      id,
+      normalizedOwner,
+    ]);
     return (res.rowCount ?? 0) > 0;
   }
   const state = readLocalState();
   const prevLen = state.classes.length;
-  state.classes = state.classes.filter((c) => c.id !== id);
-  state.students = state.students.filter((s) => s.classId !== id);
-  writeLocalState(state);
+  state.classes = state.classes.filter((c) => !(c.id === id && c.ownerEmail.toLowerCase() === normalizedOwner));
+  if (state.classes.length < prevLen) {
+    state.students = state.students.filter((s) => s.classId !== id);
+    writeLocalState(state);
+  }
   return state.classes.length < prevLen;
 }
 
 export async function updateStudent(
   classId: string,
   studentId: string,
+  ownerEmail: string,
   patch: { enrollmentCode?: string; fullName?: string; lookupPin?: string | null },
 ): Promise<StudentDTO | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
+    const { rows: clsRows } = await pool.query(
+      `SELECT id FROM public.classes WHERE id=$1 AND lower(owner_email)=$2`,
+      [classId, normalizedOwner],
+    );
+    if (!clsRows[0]) return null;
     const { rows } = await pool.query(
       `UPDATE public.students
        SET enrollment_code = coalesce($3, enrollment_code),
@@ -1327,6 +1686,8 @@ export async function updateStudent(
   }
 
   const state = readLocalState();
+  const cls = state.classes.find((c) => c.id === classId && c.ownerEmail.toLowerCase() === normalizedOwner);
+  if (!cls) return null;
   const idx = state.students.findIndex((s) => s.classId === classId && s.id === studentId);
   if (idx < 0) return null;
   const cur = state.students[idx]!;
@@ -1355,9 +1716,16 @@ export async function updateStudent(
 export async function deleteOrArchiveStudent(
   classId: string,
   studentId: string,
+  ownerEmail: string,
 ): Promise<{ mode: "deleted" | "archived" } | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
+    const { rows: clsRows } = await pool.query(
+      `SELECT id FROM public.classes WHERE id=$1 AND lower(owner_email)=$2`,
+      [classId, normalizedOwner],
+    );
+    if (!clsRows[0]) return null;
     const { rows: refRows } = await pool.query(
       `SELECT exists(
          SELECT 1 FROM public.grading_submissions WHERE student_id=$1
@@ -1381,6 +1749,8 @@ export async function deleteOrArchiveStudent(
   }
 
   const state = readLocalState();
+  const cls = state.classes.find((c) => c.id === classId && c.ownerEmail.toLowerCase() === normalizedOwner);
+  if (!cls) return null;
   const idx = state.students.findIndex((s) => s.classId === classId && s.id === studentId);
   if (idx < 0) return null;
   const hasRefs =
@@ -1402,10 +1772,53 @@ export async function checkAndIncrementQuota(params: {
   hourlyLimit: number;
   dailyLimit: number;
 }): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; message: string }> {
+  const normalizedOwner = params.ownerEmail.trim().toLowerCase();
   const now = new Date();
-  const hourKey = `${params.ownerEmail.toLowerCase()}:h:${now.toISOString().slice(0, 13)}`;
-  const dayKey = `${params.ownerEmail.toLowerCase()}:d:${now.toISOString().slice(0, 10)}`;
+  const hourWindow = `h:${now.toISOString().slice(0, 13)}`;
+  const dayWindow = `d:${now.toISOString().slice(0, 10)}`;
 
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT window_key, pdf_count, omr_count FROM public.usage_quotas
+       WHERE lower(owner_email) = $1 AND window_key IN ($2, $3)`,
+      [normalizedOwner, hourWindow, dayWindow],
+    );
+    const hRow = rows.find((r) => r.window_key === hourWindow);
+    const dRow = rows.find((r) => r.window_key === dayWindow);
+    const curHour = params.kind === "pdf" ? Number(hRow?.pdf_count ?? 0) : Number(hRow?.omr_count ?? 0);
+    const curDay = params.kind === "pdf" ? Number(dRow?.pdf_count ?? 0) : Number(dRow?.omr_count ?? 0);
+
+    if (curHour >= params.hourlyLimit) {
+      return {
+        allowed: false,
+        retryAfterSeconds: 3600,
+        message: `Limite gratuito por hora atingido (${params.hourlyLimit} operações/${params.kind.toUpperCase()}). Aguarde a próxima janela horária.`,
+      };
+    }
+    if (curDay >= params.dailyLimit) {
+      return {
+        allowed: false,
+        retryAfterSeconds: 86400,
+        message: `Limite diário gratuito atingido (${params.dailyLimit} operações/${params.kind.toUpperCase()}).`,
+      };
+    }
+
+    const col = params.kind === "pdf" ? "pdf_count" : "omr_count";
+    for (const wk of [hourWindow, dayWindow]) {
+      await pool.query(
+        `INSERT INTO public.usage_quotas (owner_email, window_key, ${col})
+         VALUES ($1, $2, 1)
+         ON CONFLICT (owner_email, window_key)
+         DO UPDATE SET ${col} = public.usage_quotas.${col} + 1, updated_at = now()`,
+        [normalizedOwner, wk],
+      );
+    }
+    return { allowed: true };
+  }
+
+  const hourKey = `${normalizedOwner}:${hourWindow}`;
+  const dayKey = `${normalizedOwner}:${dayWindow}`;
   const state = readLocalState();
   const quotas = state.quotas ?? {};
   const hEntry = quotas[hourKey] ?? { pdfCount: 0, omrCount: 0 };
@@ -1439,4 +1852,159 @@ export async function checkAndIncrementQuota(params: {
   state.quotas = quotas;
   writeLocalState(state);
   return { allowed: true };
+}
+
+function makeGroupInviteCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "GRP-";
+  for (let i = 0; i < 6; i++) {
+    out += alphabet[crypto.randomInt(0, alphabet.length)]!;
+  }
+  return out;
+}
+
+export async function getExamGroup(examId: string, requesterEmail: string): Promise<ExamGroupDTO | null> {
+  const normalized = requesterEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`SELECT * FROM public.exam_groups WHERE exam_id=$1 LIMIT 1`, [examId]);
+    const g = rows[0];
+    if (!g) return null;
+    const { rows: mRows } = await pool.query(
+      `SELECT member_email FROM public.exam_group_members WHERE group_id=$1 ORDER BY joined_at ASC`,
+      [g.id],
+    );
+    const members = mRows.map((m) => String(m.member_email).toLowerCase());
+    if (String(g.owner_email).toLowerCase() !== normalized && !members.includes(normalized)) {
+      return null;
+    }
+    return {
+      id: g.id,
+      examId: g.exam_id,
+      ownerEmail: g.owner_email,
+      inviteCode: g.invite_code,
+      shareQuestionsVisible: Boolean(g.share_questions_visible),
+      members,
+      createdAt: new Date(g.created_at).toISOString(),
+    };
+  }
+
+  const state = readLocalState();
+  const group = (state.examGroups ?? []).find((g) => g.examId === examId);
+  if (!group) return null;
+  if (
+    group.ownerEmail.toLowerCase() !== normalized &&
+    !group.members.some((m) => m.toLowerCase() === normalized)
+  ) {
+    return null;
+  }
+  return group;
+}
+
+export async function createOrGetExamGroup(examId: string, ownerEmail: string): Promise<ExamGroupDTO | null> {
+  const normalized = ownerEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows: exRows } = await pool.query(
+      `SELECT id FROM public.exams WHERE id=$1 AND lower(owner_email)=$2`,
+      [examId, normalized],
+    );
+    if (!exRows[0]) return null;
+    const existing = await getExamGroup(examId, normalized);
+    if (existing) return existing;
+
+    const id = crypto.randomUUID();
+    const inviteCode = makeGroupInviteCode();
+    await pool.query(
+      `INSERT INTO public.exam_groups (id, exam_id, owner_email, invite_code, share_questions_visible)
+       VALUES ($1,$2,$3,$4,false)`,
+      [id, examId, normalized, inviteCode],
+    );
+    await pool.query(
+      `INSERT INTO public.exam_group_members (group_id, member_email, role) VALUES ($1,$2,'owner') ON CONFLICT DO NOTHING`,
+      [id, normalized],
+    );
+    return getExamGroup(examId, normalized);
+  }
+
+  const state = readLocalState();
+  const exam = state.exams.find((e) => e.id === examId && e.ownerEmail.toLowerCase() === normalized);
+  if (!exam) return null;
+  const groups = state.examGroups ?? [];
+  const existing = groups.find((g) => g.examId === examId);
+  if (existing) return existing;
+
+  const created: ExamGroupDTO = {
+    id: crypto.randomUUID(),
+    examId,
+    ownerEmail: normalized,
+    inviteCode: makeGroupInviteCode(),
+    shareQuestionsVisible: false,
+    members: [normalized],
+    createdAt: new Date().toISOString(),
+  };
+  groups.push(created);
+  state.examGroups = groups;
+  writeLocalState(state);
+  return created;
+}
+
+export async function setExamGroupVisibility(
+  examId: string,
+  ownerEmail: string,
+  shareQuestionsVisible: boolean,
+): Promise<ExamGroupDTO | null> {
+  const normalized = ownerEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE public.exam_groups SET share_questions_visible=$3 WHERE exam_id=$1 AND lower(owner_email)=$2`,
+      [examId, normalized, shareQuestionsVisible],
+    );
+    if ((res.rowCount ?? 0) === 0) return null;
+    return getExamGroup(examId, normalized);
+  }
+
+  const state = readLocalState();
+  const groups = state.examGroups ?? [];
+  const idx = groups.findIndex((g) => g.examId === examId && g.ownerEmail.toLowerCase() === normalized);
+  if (idx < 0) return null;
+  groups[idx] = { ...groups[idx]!, shareQuestionsVisible };
+  state.examGroups = groups;
+  writeLocalState(state);
+  return groups[idx]!;
+}
+
+export async function joinExamGroup(inviteCode: string, memberEmail: string): Promise<ExamGroupDTO | null> {
+  const normalized = memberEmail.trim().toLowerCase();
+  const code = inviteCode.trim().toUpperCase();
+  if (!code) return null;
+
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT * FROM public.exam_groups WHERE upper(invite_code)=$1 LIMIT 1`,
+      [code],
+    );
+    const g = rows[0];
+    if (!g) return null;
+    await pool.query(
+      `INSERT INTO public.exam_group_members (group_id, member_email, role) VALUES ($1,$2,'collaborator') ON CONFLICT (group_id, member_email) DO NOTHING`,
+      [g.id, normalized],
+    );
+    return getExamGroup(g.exam_id, normalized);
+  }
+
+  const state = readLocalState();
+  const groups = state.examGroups ?? [];
+  const idx = groups.findIndex((g) => g.inviteCode.toUpperCase() === code);
+  if (idx < 0) return null;
+  const g = groups[idx]!;
+  if (!g.members.some((m) => m.toLowerCase() === normalized)) {
+    g.members = [...g.members, normalized];
+    groups[idx] = g;
+    state.examGroups = groups;
+    writeLocalState(state);
+  }
+  return g;
 }

@@ -11,12 +11,15 @@ import type { ExamDTO } from "@/lib/types";
 export default function AvaliacoesPage() {
   const router = useRouter();
   const [exams, setExams] = useState<ExamDTO[]>([]);
+  const [scope, setScope] = useState<"all" | "mine" | "group">("all");
+  const [inviteCode, setInviteCode] = useState("");
+  const [joinMsg, setJoinMsg] = useState("");
   const [title, setTitle] = useState("");
   const [preset, setPreset] = useState<LayoutPresetId>("ultra_compact");
   const [creating, setCreating] = useState(false);
 
-  async function loadExams() {
-    const res = await fetch("/api/exams");
+  async function loadExams(nextScope = scope) {
+    const res = await fetch(`/api/exams?scope=${nextScope}`);
     if (res.ok) {
       const data = (await res.json()) as { exams: ExamDTO[] };
       setExams(data.exams);
@@ -24,8 +27,29 @@ export default function AvaliacoesPage() {
   }
 
   useEffect(() => {
-    void loadExams();
-  }, []);
+    void loadExams(scope);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
+
+  async function handleJoinGroup(e: React.FormEvent) {
+    e.preventDefault();
+    setJoinMsg("");
+    if (!inviteCode.trim()) return;
+    const res = await fetch("/api/exams/join-group", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ inviteCode: inviteCode.trim() }),
+    });
+    const data = (await res.json()) as { group?: { examId: string }; error?: string };
+    if (!res.ok) {
+      setJoinMsg(data.error || "Código inválido.");
+      return;
+    }
+    setInviteCode("");
+    setJoinMsg("Você entrou no grupo da prova!");
+    await loadExams("all");
+    setScope("all");
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -104,6 +128,47 @@ export default function AvaliacoesPage() {
         </button>
       </form>
 
+      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          {(
+            [
+              { id: "all", label: "Todas" },
+              { id: "mine", label: "Minhas Provas" },
+              { id: "group", label: "Em Grupo" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setScope(item.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                scope === item.id
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <form onSubmit={handleJoinGroup} className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={inviteCode}
+            onChange={(e) => setInviteCode(e.target.value)}
+            placeholder="Código do grupo (ex: GRP-AB12CD)"
+            className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-52"
+          />
+          <button
+            type="submit"
+            className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+          >
+            Entrar em Grupo
+          </button>
+          {joinMsg ? <span className="text-xs text-indigo-700 font-medium">{joinMsg}</span> : null}
+        </form>
+      </div>
+
       <div className="grid md:grid-cols-2 gap-4">
         {exams.map((exam) => {
           const totalSum = exam.items.reduce((acc, it) => acc + Number(it.points), 0);
@@ -118,9 +183,16 @@ export default function AvaliacoesPage() {
                     <FileText className="w-5 h-5 text-indigo-600 shrink-0" />
                     <h3 className="font-bold text-slate-900">{exam.title}</h3>
                   </Link>
-                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                    {exam.layoutConfig.preset}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {exam.isSharedGroup ? (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                        Grupo
+                      </span>
+                    ) : null}
+                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {exam.layoutConfig.preset}
+                    </span>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-500 mt-2">
                   {exam.items.length} questões · Total: {totalSum.toFixed(2)} pts · Alvo:{" "}

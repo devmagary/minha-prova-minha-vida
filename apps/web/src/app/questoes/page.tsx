@@ -41,6 +41,7 @@ export default function QuestoesPage() {
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterLevel, setFilterLevel] = useState("");
+  const [filterScope, setFilterScope] = useState<"mine" | "group">("mine");
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -76,6 +77,7 @@ export default function QuestoesPage() {
     if (search.trim()) params.set("q", search.trim());
     if (filterType) params.set("type", filterType);
     if (filterLevel) params.set("level", filterLevel);
+    params.set("scope", filterScope);
     const res = await fetch(`/api/questions?${params.toString()}`);
     if (res.ok) {
       const data = (await res.json()) as { questions: QuestionDTO[] };
@@ -87,7 +89,7 @@ export default function QuestoesPage() {
   useEffect(() => {
     void loadQuestions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterType, filterLevel]);
+  }, [filterType, filterLevel, filterScope]);
 
   function openNewModal() {
     setEditingId(null);
@@ -239,6 +241,31 @@ export default function QuestoesPage() {
           className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
         >
           Filtrar
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        <button
+          type="button"
+          onClick={() => setFilterScope("mine")}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+            filterScope === "mine"
+              ? "bg-indigo-600 text-white border-indigo-600"
+              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+          }`}
+        >
+          Minhas Questões
+        </button>
+        <button
+          type="button"
+          onClick={() => setFilterScope("group")}
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+            filterScope === "group"
+              ? "bg-indigo-600 text-white border-indigo-600"
+              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+          }`}
+        >
+          Compartilhadas em Grupo
         </button>
       </div>
 

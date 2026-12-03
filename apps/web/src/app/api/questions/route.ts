@@ -10,11 +10,14 @@ export async function GET(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
   const url = req.nextUrl;
-  const items = await listQuestions({
+  const scopeParam = url.searchParams.get("scope");
+  const scope = scopeParam === "group" || scopeParam === "all" ? scopeParam : "mine";
+  const items = await listQuestions(user.email, {
     q: url.searchParams.get("q") || undefined,
     type: url.searchParams.get("type") || undefined,
     level: url.searchParams.get("level") || undefined,
     subject: url.searchParams.get("subject") || undefined,
+    scope,
   });
   return NextResponse.json({ questions: items });
 }

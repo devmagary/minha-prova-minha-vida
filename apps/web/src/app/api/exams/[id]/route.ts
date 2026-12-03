@@ -10,7 +10,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const exam = await getExamById(params.id);
+  const exam = await getExamById(params.id, user.email);
   if (!exam) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
   return NextResponse.json({ exam });
 }
@@ -20,7 +20,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
   try {
-    const existing = await getExamById(params.id);
+    const existing = await getExamById(params.id, user.email);
     if (!existing) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
 
     const body = (await req.json()) as Partial<ExamDTO> & { redistributeScores?: boolean };
@@ -69,7 +69,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
 
     patch.items = items;
-    const updated = await updateExam(params.id, patch);
+    const updated = await updateExam(params.id, user.email, patch);
     return NextResponse.json({ exam: updated });
   } catch (err) {
     return NextResponse.json(
@@ -83,7 +83,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const ok = await deleteExam(params.id);
+  const ok = await deleteExam(params.id, user.email);
   if (!ok) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

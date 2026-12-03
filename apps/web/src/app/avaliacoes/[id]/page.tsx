@@ -34,7 +34,7 @@ import {
 import { TeacherShell } from "@/components/TeacherShell";
 import { MathPreview } from "@/components/MathPreview";
 import { compressImageUnderLimit } from "@/lib/imageCompression";
-import type { ClassDTO, ExamDTO, ExamQuestionItemDTO, QuestionDTO } from "@/lib/types";
+import type { ClassDTO, ExamDTO, ExamGroupDTO, ExamQuestionItemDTO, QuestionDTO } from "@/lib/types";
 
 const FONT_LABELS: Record<FontFamilyId, string> = {
   latin_modern: "Latin Modern (Acadêmica)",
@@ -81,6 +81,8 @@ export default function ExamBuilderPage() {
   const [generating, setGenerating] = useState(false);
   const [genStatus, setGenStatus] = useState("");
   const [genError, setGenError] = useState("");
+  const [group, setGroup] = useState<ExamGroupDTO | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
 
   const loadedRef = useRef(false);
   const examRef = useRef<ExamDTO | null>(null);
@@ -89,17 +91,51 @@ export default function ExamBuilderPage() {
   useEffect(() => {
     void Promise.all([
       fetch(`/api/exams/${params.id}`).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/questions").then((r) => (r.ok ? r.json() : { questions: [] })),
+      fetch("/api/questions?scope=all").then((r) => (r.ok ? r.json() : { questions: [] })),
       fetch("/api/classes").then((r) => (r.ok ? r.json() : { classes: [] })),
-    ]).then(([examData, bankData, classData]) => {
+      fetch(`/api/exams/${params.id}/group`).then((r) => (r.ok ? r.json() : { group: null })),
+    ]).then(([examData, bankData, classData, groupData]) => {
       if (examData?.exam) {
         setExam(examData.exam as ExamDTO);
         loadedRef.current = true;
       }
       setBank((bankData?.questions || []) as QuestionDTO[]);
       setClasses((classData?.classes || []) as Array<ClassDTO & { studentCount: number }>);
+      setGroup((groupData?.group || null) as ExamGroupDTO | null);
     });
   }, [params.id]);
+
+  async function handleCreateGroup() {
+    if (!exam) return;
+    setGroupBusy(true);
+    try {
+      const res = await fetch(`/api/exams/${exam.id}/group`, { method: "POST" });
+      if (res.ok) {
+        const data = (await res.json()) as { group: ExamGroupDTO };
+        setGroup(data.group);
+      }
+    } finally {
+      setGroupBusy(false);
+    }
+  }
+
+  async function handleToggleGroupVisibility(nextVisible: boolean) {
+    if (!exam) return;
+    setGroupBusy(true);
+    try {
+      const res = await fetch(`/api/exams/${exam.id}/group`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shareQuestionsVisible: nextVisible }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { group: ExamGroupDTO };
+        setGroup(data.group);
+      }
+    } finally {
+      setGroupBusy(false);
+    }
+  }
 
   // Autosave com debounce de 1.1s sempre que a avaliacao muda
   useEffect(() => {
@@ -275,7 +311,7 @@ export default function ExamBuilderPage() {
     if (!current) return;
     setGenerating(true);
     setGenError("");
-    setGenStatus("Acordando motor PDF...");
+    setGenStatus("Acordando motor PDF e compilando...");
     try {
       await persistExam(current, true);
       const res = await fetch(`/api/exams/${current.id}/generate`, {
@@ -420,6 +456,60 @@ export default function ExamBuilderPage() {
         </div>
       ) : null}
 
+      {/* Painel Prova em Grupo */}
+      <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs">
+          <span className="font-bold text-slate-800">Prova em Grupo: </span>
+          {group ? (
+            <span className="text-slate-600">
+              Código{" "}
+              <code className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">
+                {group.inviteCode}
+              </code>{" "}
+              · {group.members.length} professor(es)
+            </span>
+          ) : (
+            <span className="text-slate-500">
+              Privada (gere um código para colaborar mantendo suas questões ocultas por padrão).
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {!group ? (
+            <button
+              type="button"
+              disabled={groupBusy}
+              onClick={() => void handleCreateGroup()}
+              className="px-3 py-1.5 rounded-lg border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-xs font-semibold"
+            >
+              Criar Código de Grupo
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(group.inviteCode);
+                  setStatusMsg(`Código ${group.inviteCode} copiado.`);
+                }}
+                className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium hover:bg-slate-50"
+              >
+                Copiar Código
+              </button>
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={groupBusy}
+                  checked={group.shareQuestionsVisible}
+                  onChange={(e) => void handleToggleGroupVisibility(e.target.checked)}
+                />
+                Permitir que colegas vejam os enunciados das questões
+              </label>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Etapa 1: Questoes */}
       {activeStep === 1 ? (
         <div className="grid lg:grid-cols-12 gap-5">
@@ -493,6 +583,12 @@ export default function ExamBuilderPage() {
                         <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 mr-2">
                           {it.question?.shortCode || it.questionId.slice(0, 6)}
                         </span>
+                        {it.question?.stemText.includes("visualização oculta por padrão") ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                            <Lock className="w-3 h-3" />
+                            Questão privada de colega (oculta por padrão)
+                          </span>
+                        ) : null}
                         <div className="text-xs text-slate-700 line-clamp-1 mt-1">
                           <MathPreview text={it.question?.stemText || ""} />
                         </div>

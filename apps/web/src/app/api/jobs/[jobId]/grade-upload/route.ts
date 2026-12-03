@@ -17,7 +17,7 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
   }
 
   try {
-    const details = await getPrintJobDetails(params.jobId);
+    const details = await getPrintJobDetails(params.jobId, user.email);
     if (!details) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
 
     const form = await req.formData();

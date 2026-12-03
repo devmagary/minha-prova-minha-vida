@@ -21,7 +21,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
   try {
-    const exam = await getExamById(params.id);
+    const exam = await getExamById(params.id, user.email, { internalUnmasked: true });
     if (!exam) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
     if (exam.items.length === 0) {
       return NextResponse.json(
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const jobCode = action === "preview" ? "PREVIEW" : makePublicJobCode();
     const secret = getQrHmacSecret();
 
-    const students = body.classId ? await listStudentsByClass(body.classId) : [];
+    const students = body.classId ? await listStudentsByClass(body.classId, user.email) : [];
     const totalVariations =
       action === "preview"
         ? 1

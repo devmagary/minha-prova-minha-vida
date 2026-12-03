@@ -9,7 +9,7 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const details = await getPrintJobDetails(params.jobId);
+  const details = await getPrintJobDetails(params.jobId, user.email);
   if (!details) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
 
   const format = (req.nextUrl.searchParams.get("format") || "xlsx").toLowerCase();

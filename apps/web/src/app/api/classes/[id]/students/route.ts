@@ -19,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const students = await listStudentsByClass(params.id);
+  const students = await listStudentsByClass(params.id, user.email);
   return NextResponse.json({ students });
 }
 
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       );
     }
 
-    const students = await upsertStudentsBulk(params.id, entries);
+    const students = await upsertStudentsBulk(params.id, user.email, entries);
     return NextResponse.json({ importedCount: students.length, students }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

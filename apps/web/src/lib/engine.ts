@@ -153,7 +153,7 @@ export async function callEnginePreviewPages(
 export async function callEnginePreviewPng(
   payload: EngineCompilePayload,
 ): Promise<{ base64Png: string; pageCount: number; compileMs: number }> {
-  const res = await fetch(`${getExamEngineUrl()}/v1/pdf/preview?output=png`, {
+  const res = await fetchWithColdStartRetry(`${getExamEngineUrl()}/v1/pdf/preview?output=png`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -177,7 +177,7 @@ export async function callEnginePreviewPng(
 export async function callEngineAnswerSheetsPdf(
   payload: EngineAnswerSheetsPayload,
 ): Promise<{ buffer: ArrayBuffer; pageCount: number }> {
-  const res = await fetch(`${getExamEngineUrl()}/v1/pdf/answer-sheets`, {
+  const res = await fetchWithColdStartRetry(`${getExamEngineUrl()}/v1/pdf/answer-sheets`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -245,7 +245,7 @@ export async function callEngineOmrGrade(params: {
     form.append("answerKeyJson", JSON.stringify(params.answerKey));
   }
 
-  const res = await fetch(`${getExamEngineUrl()}/v1/omr/grade`, {
+  const res = await fetchWithColdStartRetry(`${getExamEngineUrl()}/v1/omr/grade`, {
     method: "POST",
     headers: getEngineHeaders(),
     body: form,

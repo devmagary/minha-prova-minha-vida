@@ -16,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         { status: 400 },
       );
     }
-    const updated = await updateQuestion(params.id, {
+    const updated = await updateQuestion(params.id, user.email, {
       ...parsed.data,
       stemDoc: parsed.data.stemDoc ?? {
         type: "doc",
@@ -37,7 +37,7 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const ok = await deleteQuestion(params.id);
+  const ok = await deleteQuestion(params.id, user.email);
   if (!ok) return NextResponse.json({ error: "Questão não encontrada." }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

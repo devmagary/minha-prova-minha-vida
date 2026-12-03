@@ -61,6 +61,48 @@ export async function loginTeacher(params: {
   return (await res.json()) as { ok: boolean; token?: string; email?: string; error?: string };
 }
 
+export async function registerTeacher(params: {
+  apiBaseUrl: string;
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<{ ok: boolean; token?: string; email?: string; error?: string; needsEmailConfirmation?: boolean }> {
+  const base = params.apiBaseUrl.replace(/\/+$/, "");
+  const res = await fetch(`${base}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: params.email,
+      password: params.password,
+      displayName: params.displayName,
+    }),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    token?: string;
+    email?: string;
+    error?: string;
+    needsEmailConfirmation?: boolean;
+  };
+}
+
+export async function requestPasswordReset(params: {
+  apiBaseUrl: string;
+  email: string;
+  newPassword?: string;
+}): Promise<{ ok: boolean; message?: string; error?: string }> {
+  const base = params.apiBaseUrl.replace(/\/+$/, "");
+  const res = await fetch(`${base}/api/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: params.email,
+      newPassword: params.newPassword,
+    }),
+  });
+  return (await res.json()) as { ok: boolean; message?: string; error?: string };
+}
+
 export async function fetchJobs(): Promise<MobileJobItem[]> {
   const res = await apiFetch("/api/jobs");
   if (!res.ok) throw new Error("Falha ao listar lotes de avaliações.");

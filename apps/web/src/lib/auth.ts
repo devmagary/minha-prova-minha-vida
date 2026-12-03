@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { createClient } from "@supabase/supabase-js";
 
 export const SESSION_COOKIE_NAME = "mpmv_session";
 
@@ -42,6 +43,20 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+export function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+export function verifyPasswordScrypt(password: string, stored: string): boolean {
+  const [salt, hashHex] = stored.split(":", 2);
+  if (!salt || !hashHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const target = Buffer.from(hashHex, "hex");
+  return derived.length === target.length && crypto.timingSafeEqual(derived, target);
+}
+
 export interface SessionUser {
   email: string;
   mode: "local" | "supabase";
@@ -49,7 +64,7 @@ export interface SessionUser {
 
 export function createSignedSessionToken(email: string, ttlSeconds = 60 * 60 * 24 * 14): string {
   const payload = {
-    email: email.toLowerCase(),
+    email: email.trim().toLowerCase(),
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -62,9 +77,10 @@ export function createSignedSessionToken(email: string, ttlSeconds = 60 * 60 * 2
 
 export function verifySignedSessionToken(token: string | undefined | null): SessionUser | null {
   if (!token || !token.includes(".")) return null;
-  const parts = token.split(".");
-  const body = parts[0];
-  const sig = parts[1];
+  const dotIdx = token.lastIndexOf(".");
+  if (dotIdx <= 0) return null;
+  const body = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
   if (!body || !sig) return null;
 
   const expected = crypto
@@ -86,32 +102,44 @@ export function verifySignedSessionToken(token: string | undefined | null): Sess
     if (!parsed.email || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
-    if (parsed.email.toLowerCase() !== getAllowedTeacherEmail()) {
-      return null;
-    }
-    return { email: parsed.email.toLowerCase(), mode: "local" };
+    return { email: parsed.email.trim().toLowerCase(), mode: "local" };
   } catch {
     return null;
   }
 }
 
 export async function getAuthenticatedTeacher(req?: NextRequest): Promise<SessionUser | null> {
-  // 1. Suporta Authorization: Bearer <token> para o app Mobile Expo e chamadas API
   const authHeader = req?.headers.get("authorization");
   if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
     const bearer = authHeader.slice(7).trim();
     const localBearer = verifySignedSessionToken(bearer);
     if (localBearer) return localBearer;
+
+    // Suporta JWT direto do Supabase Auth (Google OAuth no Mobile Expo)
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      try {
+        const client = createClient(
+          process.env.NEXT_PUBLIC_SUPABASE_URL,
+          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+        );
+        const {
+          data: { user },
+        } = await client.auth.getUser(bearer);
+        if (user?.email) {
+          return { email: user.email.toLowerCase(), mode: "supabase" };
+        }
+      } catch {
+        // segue verificacao por cookie
+      }
+    }
   }
 
-  // 2. Cookie local assinado (LOCAL_DEV_MODE=true ou fallback dev)
   const cookieToken = req
     ? req.cookies.get(SESSION_COOKIE_NAME)?.value
     : cookies().get(SESSION_COOKIE_NAME)?.value;
   const localUser = verifySignedSessionToken(cookieToken);
   if (localUser) return localUser;
 
-  // 3. Supabase Auth SSR quando configurado
   if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
     try {
       const cookieStore = cookies();
@@ -123,16 +151,14 @@ export async function getAuthenticatedTeacher(req?: NextRequest): Promise<Sessio
             getAll() {
               return cookieStore.getAll();
             },
-            setAll() {
-              // Somente leitura nesta verificacao
-            },
+            setAll() {},
           },
         },
       );
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user?.email && user.email.toLowerCase() === getAllowedTeacherEmail()) {
+      if (user?.email) {
         return { email: user.email.toLowerCase(), mode: "supabase" };
       }
     } catch {

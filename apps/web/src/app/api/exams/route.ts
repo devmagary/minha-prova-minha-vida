@@ -15,7 +15,9 @@ export async function GET(req: NextRequest) {
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const exams = await listExams();
+  const scopeParam = req.nextUrl.searchParams.get("scope");
+  const scope = scopeParam === "mine" || scopeParam === "group" ? scopeParam : "all";
+  const exams = await listExams(user.email, scope);
   return NextResponse.json({ exams });
 }
 

@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const classes = await listClasses();
+  const classes = await listClasses(user.email);
   return NextResponse.json({ classes });
 }
 

@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
     const tfScoringMode: TFScoringMode = body.tfScoringMode ?? "proportional";
     const cardsPerPage = body.cardsPerPage ?? 2;
 
-    const students = body.classId ? await listStudentsByClass(body.classId) : [];
+    const students = body.classId ? await listStudentsByClass(body.classId, user.email) : [];
     const totalVariations =
       students.length > 0 ? students.length : Math.max(1, Math.min(200, Number(body.copiesCount || 2)));
 

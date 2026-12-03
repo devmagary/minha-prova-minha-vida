@@ -22,7 +22,7 @@ export async function PATCH(
     if (!parsed.success) {
       return NextResponse.json({ error: "Dados do aluno inválidos." }, { status: 400 });
     }
-    const updated = await updateStudent(params.id, params.studentId, parsed.data);
+    const updated = await updateStudent(params.id, params.studentId, user.email, parsed.data);
     if (!updated) return NextResponse.json({ error: "Aluno não encontrado." }, { status: 404 });
     return NextResponse.json({ student: updated });
   } catch (err) {
@@ -40,7 +40,7 @@ export async function DELETE(
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const result = await deleteOrArchiveStudent(params.id, params.studentId);
+  const result = await deleteOrArchiveStudent(params.id, params.studentId, user.email);
   if (!result) return NextResponse.json({ error: "Aluno não encontrado." }, { status: 404 });
   return NextResponse.json({ ok: true, mode: result.mode });
 }
