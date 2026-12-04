@@ -1,6 +1,10 @@
 # Roadmap Priorizado — Minha Prova Minha Vida
 
-> **Status Atual (2026-12-03):** **Ondas 1 a 4 (todos os 14 itens P1–P4) concluídas e verificadas** na branch `main` (`069cd51`, `1ee1e28`, `cc7789b`, `53f0343`), com verificação caixa-preta E2E, benchmarks dentro dos SLAs e parecer do crítico independente cego com `0 achados acima de "menor"`.
+> **Status Atual (2026-12-04):** **Toda a V1 está concluída e em produção 100% Free Tier** na branch `main` (`df5d7eb`):
+> - **V1 Web & Motor (Ondas P1–P4, 14 itens):** concluídas e verificadas com parecer do crítico independente cego (`0 achados acima de "menor"`).
+> - **V1 Mobile & Experiência Escolar Zero-Config (M1–M4 e U1–U4):** app Expo SDK 58 (`Android`, `iOS` e `Web`), conexão automática com a Vercel, fila offline SQLite e validação por persona de professora leiga (`0 grave`, `0 médio`).
+> - **Produção & APK Local:** Vercel (`https://minha-prova-minha-vida.vercel.app`), Supabase (`sa-east-1`, 14 tabelas com RLS ativo), Render (`exam-engine`) e script local de compilação do APK Android (`scripts/build-apk-local.ps1`), testados ponta a ponta em emulador Android real.
+> - **Próximo Ciclo:** **V2** — Correção 100% offline no celular com núcleo Rust puro, substituição definitiva do servidor Python por motor único em Rust e relatórios pedagógicos por questão.
 
 Este roadmap organiza as melhorias e evoluções solicitadas para o projeto **Minha Prova Minha Vida** a partir de dois critérios objetivos aplicados sobre a arquitetura atual do monorepo: **dificuldade técnica de implementação** e **risco de quebrar a produção** nos fluxos já consolidados de autenticação, banco PostgreSQL, geração de PDF, leitura OMR e interfaces Web e Mobile.
 
@@ -117,3 +121,87 @@ Alterações estruturais de arquitetura que convertem o sistema de monousuário 
 2. **Onda 2 — Faixa P2:** Exclusão de prova, edição de aluno, turma e PIN, contagem de páginas por prova no PDF Typst, preview multipágina retrocompatível e marca d'água horária validada contra `test_omr_e2e.py`.
 3. **Onda 3 — Faixa P3 e endurecimento prévio:** Verificação HMAC via `crypto.subtle` no `middleware.ts` e migration de PIN aleatório por variação em `print_variations`.
 4. **Onda 4 — Faixa P4 e revisão de escopo:** Atualização formal do `AGENTS.md`, isolamento completo por `owner_email` nas queries de `store.ts` e nas políticas RLS do Supabase, registro de professor, recuperação de senha, Entrar com o Google, remoção do atalho de aluno na tela inicial e elaboração colaborativa de provas entre grupos de professores.
+
+---
+
+# Roadmap V2 — Correção 100% Offline, Motor Rust Único e Relatórios Pedagógicos
+
+A **V2** evolui o **Minha Prova Minha Vida** para funcionar com nota instantânea mesmo em escolas sem internet, elimina o peso de memória e o *cold start* do motor Python no servidor e adiciona inteligência pedagógica sobre as correções já realizadas.
+
+### Premissas Inegociáveis da V2
+- **100% Free Tier mantido:** Vercel Free + Supabase Free + Render Free + compilação local (APK/Rust) sem custos fixos mensais.
+- **Retrocompatibilidade total com a V1:** provas, cartões-resposta ("Só Gabarito") e QR Codes assinados com HMAC-SHA256 já impressos na V1 continuam sendo lidos e corrigidos normalmente.
+- **Sem Python em paralelo após a V2.2:** não manteremos o motor Python como plano B permanente. Durante a V2.1 ele apenas continua atendendo a geração de PDF já existente; na V2.2 é substituído de vez por um binário único em Rust.
+
+---
+
+## Matriz de Classificação V2
+
+| Onda | Foco | Dificuldade / Risco | Itens Cobertos |
+| :--- | :--- | :--- | :--- |
+| **V2.1** | Correção 100% Offline no Celular | Média-alta / Risco baixo em produção | Núcleo OMR em Rust puro (`packages/omr-core-rs`), ponte nativa Expo + correção em Modo Avião, sincronização leve de notas já corrigidas |
+| **V2.2** | Motor Servidor Único em Rust | Alta / Risco médio (cutover no Render) | Microserviço `exam-engine-rs` (Axum + Typst + `omr-core-rs`), benchmark de paridade e aposentadoria definitiva do motor Python |
+| **V2.3** | Relatórios Pedagógicos por Questão | Baixa-média / Risco baixo em produção | Taxa de acerto por item, mapa de distratores mais marcados, comparativo entre turmas e exportação CSV/XLSX |
+
+---
+
+## Onda V2.1 — Correção 100% Offline no Celular (Núcleo Rust Puro)
+
+Permite que o professor corrija uma pilha inteira de provas em sala ou zona rural **em Modo Avião**, vendo a nota final e o espelho de acertos na hora no próprio celular — aproveitando que o gabarito oficial já viaja assinado dentro do QR Code de cada prova.
+
+### 15. Núcleo OMR compartilhado em Rust puro (`packages/omr-core-rs`)
+* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (crate nova e isolada). Substitui a dependência pesada de OpenCV por uma biblioteca leve em Rust puro (`image`, `imageproc`, `rqrr` e `hmac`/`sha2`) que compila para **Android (`arm64-v8a`, `x86_64`)**, **iOS**, **WebAssembly** e **Linux (servidor)** a partir de um único código-fonte.
+* **Camadas Envolvidas:** `packages/omr-core-rs` (nova crate Rust no monorepo), mantendo contrato de entrada/saída compatível com `@mpmv/core`.
+* **Pontos de Atenção e Dependências:** Implementar leitura de QR Code multi-passagem, detecção dos 4 quadrados fiduciais, transformação de perspectiva (homografia), leitura adaptativa de preenchimento das bolhas (Múltipla Escolha e V/F), validação HMAC-SHA256 da chave sincronizada no login e geração do recorte auditável anotado. Deve passar por bateria de testes unitários com fotos reais rotacionadas, com sombra e baixa iluminação antes de ir para o app.
+
+### 16. Correção offline no app Expo + sincronização leve (`grade-offline`)
+* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (aditivo sobre o fluxo atual do app). Integra `packages/omr-core-rs` ao `apps/mobile` via Expo Module nativo (JNI/UniFFI) e cria rota dedicada de persistência leve no Next.js.
+* **Camadas Envolvidas:** `apps/mobile`, `apps/web` e `packages/core`.
+* **Pontos de Atenção e Dependências:**
+  * No app (`apps/mobile`): ao tirar foto da prova, o `omr-core-rs` calcula imediatamente `objectiveScore`, respostas marcadas, status de confiança e crop anotado — exibindo a nota na tela mesmo sem internet e salvando o resultado pronto na fila SQLite (`mobileStorage.native.ts`).
+  * No servidor Web (`apps/web`): adicionar `POST /api/jobs/[jobId]/grade-offline` que recebe a correção já calculada + recorte auditável + assinatura do QR (revalidando integridade básica e `owner_email` no Supabase) e grava em `grading_submissions` sem precisar chamar o servidor de visão computacional no Render.
+  * Atualizar `scripts/build-apk-local.ps1` para incluir a compilação cruzada `cargo-ndk` da biblioteca `.so` no build local do APK.
+
+---
+
+## Onda V2.2 — Motor Servidor Único em Rust (Aposentadoria do Python)
+
+Elimina o consumo excessivo de RAM (~300–500 MB) e a demora de *cold start* (30–60 s) do serviço Python + FastAPI + OpenCV no Render Free, unificando geração de PDF e leitura OMR em um único binário Rust leve (~15–30 MB de RAM e subida quase instantânea).
+
+### 17. Microserviço `exam-engine-rs` (Axum + Typst + `omr-core-rs`)
+* **Classificação e Justificativa:** Onda V2.2, dificuldade técnica alta e risco médio. Como o próprio **Typst** já é escrito em Rust, o servidor passa a usar a mesma stack nativa para compilar PDFs (5 presets, `ultra_compact` 0,5 cm, duplex, "Só Gabarito", marca d'água horária, preview multipágina) e reutiliza exatamente a mesma crate `packages/omr-core-rs` do aplicativo para qualquer upload feito pelo navegador Web.
+* **Camadas Envolvidas:** `services/exam-engine` (substituição progressiva em branch/serviço de validação até cutover), `packages/omr-core-rs` e `Dockerfile`.
+* **Pontos de Atenção e Dependências:** Manter 100% compatíveis os contratos HTTP atuais consumidos por `apps/web/src/lib/engine.ts` (`/health`, `/v1/pdf/generate`, `/v1/pdf/preview`, `/v1/answer-sheets/generate`, `/v1/omr/grade`) para que o Next.js não precise de refatoração estrutural. Portar integralmente o conversor `richtext_to_typst` (incluindo fórmulas LaTeX -> Typst) e a geometria OMR (`omr_geometry`).
+
+### 18. Cutover no Render e remoção definitiva do motor Python
+* **Classificação e Justificativa:** Onda V2.2, dificuldade técnica média e risco médio de regressão visual/óptica. Garante que não existam dois motores duplicados consumindo recursos ou manutenção.
+* **Camadas Envolvidas:** `services/exam-engine`, `docker-compose.yml`, `package.json` (`dev:local`) e deploy no Render.
+* **Pontos de Atenção e Dependências:**
+  * Critério obrigatório antes da troca (gate de qualidade): `>= 99%` de acurácia OMR no conjunto de fotos reais de teste (incluindo provas geradas na V1) + paridade visual verificada nos 5 modos de layout, cabeçalho em imagem, frente e verso sem texto no verso em branco e "Só Gabarito" (`1`, `2` e `4` por folha).
+  * Após aprovação, substituir o serviço no Render pelo binário Rust e remover o código Python/OpenCV do repositório.
+
+---
+
+## Onda V2.3 — Relatórios Pedagógicos por Questão
+
+Transforma os dados que já são coletados nas correções em diagnóstico pedagógico acionável para o professor, sem exigir nenhum passo extra na hora de corrigir as provas.
+
+### 19. Análise de desempenho por questão e mapa de distratores
+* **Classificação e Justificativa:** Onda V2.3, dificuldade técnica baixa-média e risco baixo em produção. Os dados de respostas por questão (`detected_answers` / gabarito oficial por variação) já existem em `grading_submissions` e `print_variations`.
+* **Camadas Envolvidas:** `packages/core` (funções puras de agregação estatística), `apps/web` e leitura otimizada em `supabase/`.
+* **Pontos de Atenção e Dependências:**
+  * Atenção ao **embaralhamento de questões e alternativas por variação**: o agregador deve mapear cada resposta marcada de volta para a **questão original** e para a **alternativa original** usando o mapa de embaralhamento da variação, para não misturar letras embaralhadas entre provas diferentes.
+  * Exibir por questão: percentual de acertos, distribuição de escolha de cada alternativa (destacando o distrator mais marcado), taxa de questões em branco/rasuradas e ranking das questões mais difíceis da prova.
+
+### 20. Comparativo entre turmas e exportação pedagógica
+* **Classificação e Justificativa:** Onda V2.3, dificuldade técnica baixa e risco baixo em produção. Reaproveita o agregador do item 19 agrupando lotes (`print_jobs`) vinculados à mesma avaliação (`exam_id`) em turmas distintas.
+* **Camadas Envolvidas:** `apps/web`.
+* **Pontos de Atenção e Dependências:** Disponibilizar aba/seção "Análise Pedagógica" em `/correcoes/[jobId]` e visão consolidada por prova comparando média geral, mediana, distribuição de notas por faixa e taxa de acerto por questão entre turmas, com exportação pronta em CSV/XLSX para reuniões de conselho de classe.
+
+---
+
+## Ordem Sugerida de Execução V2
+
+1. **Onda V2.1 (Itens 15–16) — Offline real no celular:** criar `packages/omr-core-rs` com suíte de testes de fotos reais -> integrar no `apps/mobile` via Expo Module nativo + `cargo-ndk` no `scripts/build-apk-local.ps1` -> adicionar `POST /api/jobs/[jobId]/grade-offline` no `apps/web` -> validar correção completa em Modo Avião no emulador/celular.
+2. **Onda V2.2 (Itens 17–18) — Servidor Rust único:** implementar `exam-engine-rs` (Axum + Typst + `omr-core-rs`) mantendo contratos HTTP idênticos -> rodar benchmark de paridade OMR (`>= 99%`) e visual de PDF -> fazer cutover no Render Free e remover o motor Python definitivamente.
+3. **Onda V2.3 (Itens 19–20) — Inteligência pedagógica:** implementar agregador des-embaralhado em `@mpmv/core` -> expor painel de acertos/distratores e comparativo entre turmas em `apps/web` com exportação CSV/XLSX.
