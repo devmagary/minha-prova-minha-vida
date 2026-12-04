@@ -22,8 +22,8 @@
         "backgroundColor": "#4f46e5"
       },
       "permissions": [
-        "CAMERA",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -60,6 +60,17 @@
     ],
     "experiments": {
       "typedRoutes": false
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "ee292182-55b0-4b25-a06d-e36dae324620"
+      }
+    },
+    "owner": "dev.magary"
   }
 }
