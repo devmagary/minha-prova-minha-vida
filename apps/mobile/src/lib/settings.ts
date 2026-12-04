@@ -3,7 +3,7 @@ import { Platform } from "react-native";
 import { getAllConfigEntries, setConfigEntry } from "./mobileStorage";
 
 export const PRODUCTION_DEFAULT_API_URL =
-  "https://minha-prova-minha-vida-thauan-silvas-projects.vercel.app";
+  "https://minha-prova-minha-vida.vercel.app";
 const DEFAULT_INTERNAL_QR_KEY = "troque-por-um-segredo-hex-forte-de-64-caracteres";
 
 export interface AppSettings {

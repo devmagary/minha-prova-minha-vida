@@ -158,6 +158,7 @@ export default function LoginPage() {
               </label>
               <input
                 type="text"
+                autoComplete="name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Ex: Prof. Ana Paula"
@@ -171,6 +172,7 @@ export default function LoginPage() {
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="professor@escola.edu.br"
@@ -185,6 +187,7 @@ export default function LoginPage() {
             <input
               type="password"
               required={tab !== "reset"}
+              autoComplete={tab === "login" ? "current-password" : "new-password"}
               minLength={tab === "register" ? 6 : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -4,6 +4,9 @@ import { callEngineOmrGrade } from "@/lib/engine";
 import { enforceFreeTierQuota } from "@/lib/quotas";
 import { getPrintJobDetails, upsertGradingSubmission } from "@/lib/store";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest, { params }: { params: { jobId: string } }) {
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });

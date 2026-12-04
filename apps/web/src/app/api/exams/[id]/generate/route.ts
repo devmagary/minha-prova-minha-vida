@@ -12,6 +12,9 @@ import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { getExamById, listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
 import type { PrintJobDTO, PrintVariationDTO } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 function makePublicJobCode(): string {
   return `MP-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 }

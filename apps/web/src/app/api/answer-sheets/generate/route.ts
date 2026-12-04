@@ -14,6 +14,9 @@ import { enforceFreeTierQuota, resolveWatermarkForTeacher } from "@/lib/quotas";
 import { listStudentsByClass, savePrintJobWithVariations } from "@/lib/store";
 import type { HeaderConfig, PrintJobDTO, PrintVariationDTO } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 interface StandaloneQuestionSpec {
   order: number;
   type: "mc" | "tf";

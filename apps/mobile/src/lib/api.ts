@@ -57,11 +57,14 @@ export class ApiClientError extends Error {
 }
 
 export function toFriendlyNetworkError(err: unknown, status?: number): string {
-  if (status === 502 || status === 503) {
+  if (status === 502 || status === 503 || status === 504) {
     return "O sistema está iniciando, aguarde alguns segundos e tente novamente.";
   }
   if (status === 401 || status === 403) {
     return "Sua sessão expirou. Entre novamente na sua conta.";
+  }
+  if (status === 413) {
+    return "A foto ficou grande demais para envio. Tente novamente.";
   }
   if (status === 429) {
     return "Muitas correções em seguida. Aguarde um instante e tente novamente.";
@@ -93,7 +96,7 @@ async function fetchWithRetry(
   for (let i = 0; i < attempts; i++) {
     try {
       const res = await fetch(url, init);
-      if (res.status !== 502 && res.status !== 503) {
+      if (res.status !== 502 && res.status !== 503 && res.status !== 504) {
         return res;
       }
       lastErr = new ApiClientError(
@@ -121,9 +124,22 @@ async function resolveBaseUrl(explicit?: string): Promise<string> {
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const settings = await loadAppSettings();
-  const headers = new Headers(init.headers);
+  const headers: Record<string, string> = {};
+  if (init.headers) {
+    if (init.headers instanceof Headers) {
+      init.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
+    } else if (Array.isArray(init.headers)) {
+      for (const [key, value] of init.headers) {
+        headers[key] = value;
+      }
+    } else {
+      Object.assign(headers, init.headers);
+    }
+  }
   if (settings.authToken) {
-    headers.set("Authorization", `Bearer ${settings.authToken}`);
+    headers.Authorization = `Bearer ${settings.authToken}`;
   }
   return fetchWithRetry(`${settings.apiBaseUrl}${path}`, {
     ...init,
@@ -341,10 +357,17 @@ export async function uploadOmrPhoto(params: {
     const blob = await fileRes.blob();
     form.append("file", blob, "cartao-resposta.jpg");
   } else {
+    const normalizedUri =
+      params.photoUri.startsWith("file://") ||
+      params.photoUri.startsWith("content://") ||
+      params.photoUri.startsWith("http://") ||
+      params.photoUri.startsWith("https://")
+        ? params.photoUri
+        : `file://${params.photoUri}`;
     form.append(
       "file",
       {
-        uri: params.photoUri,
+        uri: normalizedUri,
         name: "cartao-resposta.jpg",
         type: "image/jpeg",
       } as unknown as Blob,
@@ -361,9 +384,15 @@ export async function uploadOmrPhoto(params: {
     method: "POST",
     body: form,
   });
-  const data = (await res.json()) as MobileSubmissionResponse & { error?: string };
-  if (!res.ok) {
-    throw new ApiClientError(data.error || toFriendlyNetworkError(null, res.status), res.status);
+  const rawText = await res.text();
+  let data: (MobileSubmissionResponse & { error?: string }) | null = null;
+  try {
+    data = rawText ? (JSON.parse(rawText) as MobileSubmissionResponse & { error?: string }) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok || !data?.submission) {
+    throw new ApiClientError(data?.error || toFriendlyNetworkError(null, res.status), res.status);
   }
   return data;
 }

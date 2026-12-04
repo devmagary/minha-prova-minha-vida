@@ -1,5 +1,5 @@
 import NetInfo from "@react-native-community/netinfo";
-import { uploadOmrPhoto } from "./api";
+import { toFriendlyNetworkError, uploadOmrPhoto } from "./api";
 import {
   deleteSyncedQueueRows,
   insertQueueRow,
@@ -130,7 +130,7 @@ export async function syncPendingScans(): Promise<{ synced: number; failed: numb
         await markQueueRowSynced(item.id, JSON.stringify(res.submission));
         synced += 1;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Erro ao enviar";
+        const msg = toFriendlyNetworkError(err);
         await markQueueRowError(item.id, msg);
         failed += 1;
       }
