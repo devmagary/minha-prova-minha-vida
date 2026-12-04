@@ -139,28 +139,29 @@ A **V2** evolui o **Minha Prova Minha Vida** para funcionar com nota instantâne
 
 | Onda | Foco | Dificuldade / Risco | Itens Cobertos |
 | :--- | :--- | :--- | :--- |
-| **V2.1** | Correção 100% Offline no Celular | Média-alta / Risco baixo em produção | Núcleo OMR em Rust puro (`packages/omr-core-rs`), ponte nativa Expo + correção em Modo Avião, sincronização leve de notas já corrigidas |
+| **V2.1** | Correção 100% Offline via WebAssembly + PWA | Média / Risco baixo em produção | Núcleo OMR em Rust puro (`packages/omr-core-rs` -> `wasm32`), PWA offline no `apps/web` (lote no PC + câmera no Android/iPhone via Web Worker + IndexedDB), sincronização leve e gate de avaliação para substituir o app nativo |
 | **V2.2** | Motor Servidor Único em Rust | Alta / Risco médio (cutover no Render) | Microserviço `exam-engine-rs` (Axum + Typst + `omr-core-rs`), benchmark de paridade e aposentadoria definitiva do motor Python |
 | **V2.3** | Relatórios Pedagógicos por Questão | Baixa-média / Risco baixo em produção | Taxa de acerto por item, mapa de distratores mais marcados, comparativo entre turmas e exportação CSV/XLSX |
 
 ---
 
-## Onda V2.1 — Correção 100% Offline no Celular (Núcleo Rust Puro)
+## Onda V2.1 — Correção 100% Offline via WebAssembly + PWA (Núcleo Rust Puro)
 
-Permite que o professor corrija uma pilha inteira de provas em sala ou zona rural **em Modo Avião**, vendo a nota final e o espelho de acertos na hora no próprio celular — aproveitando que o gabarito oficial já viaja assinado dentro do QR Code de cada prova.
+Permite que o professor corrija uma pilha inteira de provas no **computador (arrastando 30–50 fotos em lote)** ou direto no **navegador do Android/iPhone como PWA instalável**, funcionando **100% em Modo Avião** — sem depender do Render acordar, sem instalar APK e sem passar pela App Store.
 
 ### 15. Núcleo OMR compartilhado em Rust puro (`packages/omr-core-rs`)
-* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (crate nova e isolada). Substitui a dependência pesada de OpenCV por uma biblioteca leve em Rust puro (`image`, `imageproc`, `rqrr` e `hmac`/`sha2`) que compila para **Android (`arm64-v8a`, `x86_64`)**, **iOS**, **WebAssembly** e **Linux (servidor)** a partir de um único código-fonte.
+* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (crate nova e isolada). Substitui a dependência pesada de OpenCV por uma biblioteca leve em Rust puro (`image`, `imageproc`, `rqrr` e `hmac`/`sha2`) que compila a partir de um único código-fonte para **WebAssembly (`wasm32-unknown-unknown` via `wasm-pack`)** e para **Linux nativo (servidor V2.2)** — mantendo opcional a compilação nativa mobile (`arm64-v8a`/iOS) caso necessária no futuro.
 * **Camadas Envolvidas:** `packages/omr-core-rs` (nova crate Rust no monorepo), mantendo contrato de entrada/saída compatível com `@mpmv/core`.
-* **Pontos de Atenção e Dependências:** Implementar leitura de QR Code multi-passagem, detecção dos 4 quadrados fiduciais, transformação de perspectiva (homografia), leitura adaptativa de preenchimento das bolhas (Múltipla Escolha e V/F), validação HMAC-SHA256 da chave sincronizada no login e geração do recorte auditável anotado. Deve passar por bateria de testes unitários com fotos reais rotacionadas, com sombra e baixa iluminação antes de ir para o app.
+* **Pontos de Atenção e Dependências:** Implementar leitura de QR Code multi-passagem, detecção dos 4 quadrados fiduciais, transformação de perspectiva (homografia), leitura adaptativa de preenchimento das bolhas (Múltipla Escolha e V/F), validação HMAC-SHA256 da chave sincronizada no login e geração do recorte auditável anotado. Deve passar por bateria de testes unitários com fotos reais rotacionadas, com sombra e baixa iluminação antes de ir para o navegador.
 
-### 16. Correção offline no app Expo + sincronização leve (`grade-offline`)
-* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (aditivo sobre o fluxo atual do app). Integra `packages/omr-core-rs` ao `apps/mobile` via Expo Module nativo (JNI/UniFFI) e cria rota dedicada de persistência leve no Next.js.
-* **Camadas Envolvidas:** `apps/mobile`, `apps/web` e `packages/core`.
+### 16. PWA Offline + WebAssembly no `apps/web` (PC em lote + Câmera Mobile) e sincronização leve (`grade-offline`)
+* **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média e risco baixo em produção (aditivo sobre o fluxo atual do Next.js, sem mexer no `apps/mobile` V1). Roda o `omr-core-rs.wasm` dentro de um **Web Worker** no navegador para calcular notas localmente em milissegundos sem travar a interface e sem acordar o servidor no Render.
+* **Camadas Envolvidas:** `apps/web` e `packages/core`.
 * **Pontos de Atenção e Dependências:**
-  * No app (`apps/mobile`): ao tirar foto da prova, o `omr-core-rs` calcula imediatamente `objectiveScore`, respostas marcadas, status de confiança e crop anotado — exibindo a nota na tela mesmo sem internet e salvando o resultado pronto na fila SQLite (`mobileStorage.native.ts`).
-  * No servidor Web (`apps/web`): adicionar `POST /api/jobs/[jobId]/grade-offline` que recebe a correção já calculada + recorte auditável + assinatura do QR (revalidando integridade básica e `owner_email` no Supabase) e grava em `grading_submissions` sem precisar chamar o servidor de visão computacional no Render.
-  * Atualizar `scripts/build-apk-local.ps1` para incluir a compilação cruzada `cargo-ndk` da biblioteca `.so` no build local do APK.
+  * **Correção em lote no PC (`/correcoes/[jobId]`):** permitir arrastar 30–50 fotos de uma turma de uma vez (ou usar webcam), processando todas localmente no Web Worker com barra de progresso instantânea e enviando apenas o resultado leve.
+  * **PWA Offline no Celular (Android + iPhone):** configurar `manifest.webmanifest`, **Service Worker** (cache do shell + arquivo `.wasm` para abrir mesmo em Modo Avião), rota mobile-first de câmera (`/corrigir`) com captura assistida e fila offline persistida em **IndexedDB** (armazenando a `qrVerificationKey` após o login e sincronizando automaticamente quando a internet voltar).
+  * **Persistência leve no servidor (`apps/web`):** adicionar `POST /api/jobs/[jobId]/grade-offline` para gravar a correção já calculada + recorte auditável + validação de `owner_email`/assinatura no Supabase sem acionar o motor de visão computacional no Render.
+  * **Gate de decisão sobre o app nativo (`apps/mobile`):** validar em campo o foco, velocidade e controle de lanterna da câmera do PWA em Android e iPhone reais. Se o PWA atender plenamente, ele **substitui a necessidade de manter e compilar o APK nativo** na V2; apenas caso o navegador imponha limitações reais de hardware de câmera será aberto um passo opcional de ponte nativa (JNI/UniFFI) no Expo.
 
 ---
 
@@ -202,6 +203,6 @@ Transforma os dados que já são coletados nas correções em diagnóstico pedag
 
 ## Ordem Sugerida de Execução V2
 
-1. **Onda V2.1 (Itens 15–16) — Offline real no celular:** criar `packages/omr-core-rs` com suíte de testes de fotos reais -> integrar no `apps/mobile` via Expo Module nativo + `cargo-ndk` no `scripts/build-apk-local.ps1` -> adicionar `POST /api/jobs/[jobId]/grade-offline` no `apps/web` -> validar correção completa em Modo Avião no emulador/celular.
+1. **Onda V2.1 (Itens 15–16) — Offline real via WebAssembly + PWA:** criar `packages/omr-core-rs` com suíte de testes de fotos reais e build `wasm-pack` -> integrar no `apps/web` via Web Worker (correção em lote no PC + PWA offline com câmera `/corrigir`, Service Worker e fila IndexedDB) -> adicionar `POST /api/jobs/[jobId]/grade-offline` -> validar em Modo Avião no Android/iPhone e aplicar o gate de decisão sobre aposentar ou evoluir o app nativo `apps/mobile`.
 2. **Onda V2.2 (Itens 17–18) — Servidor Rust único:** implementar `exam-engine-rs` (Axum + Typst + `omr-core-rs`) mantendo contratos HTTP idênticos -> rodar benchmark de paridade OMR (`>= 99%`) e visual de PDF -> fazer cutover no Render Free e remover o motor Python definitivamente.
 3. **Onda V2.3 (Itens 19–20) — Inteligência pedagógica:** implementar agregador des-embaralhado em `@mpmv/core` -> expor painel de acertos/distratores e comparativo entre turmas em `apps/web` com exportação CSV/XLSX.
