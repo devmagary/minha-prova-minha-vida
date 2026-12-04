@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$BuildRoot = "C:\mpmv-apk"
+$BuildRoot = "C:\m"
 $OutApk = Join-Path $RepoRoot "trabalho\minha-prova-minha-vida.apk"
 
 if (-not $env:JAVA_HOME) {
@@ -31,6 +31,8 @@ $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:EXPO_NO_TELEMETRY = "1"
 $env:EXPO_PUBLIC_APP_URL = "https://minha-prova-minha-vida.vercel.app"
 $env:NODE_ENV = "production"
+$env:CI = "true"
+$env:COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
 
 Write-Host "[1/5] Sincronizando workspace limpo para $BuildRoot ..."
 New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
@@ -43,25 +45,43 @@ if ($LASTEXITCODE -ge 8) {
   throw "Falha no robocopy (exit $LASTEXITCODE)"
 }
 
-Write-Host "[2/5] Instalando dependencias com pnpm em $BuildRoot ..."
+Write-Host "[2/5] Instalando dependencias (hoisted para evitar limite de 260 chars do Windows) em $BuildRoot ..."
 Push-Location $BuildRoot
 try {
-  $pnpmBin = (Get-Command pnpm -ErrorAction SilentlyContinue).Source
-  if (-not $pnpmBin) {
-    $pnpmBin = Join-Path $RepoRoot "node_modules\.bin\pnpm.cmd"
+  # Em C:\mpmv-apk instalamos apenas core+mobile, entao hoisted elimina caminhos longos do .pnpm no CMake/Gradle
+  Set-Content -Path (Join-Path $BuildRoot ".npmrc") -Value "node-linker=hoisted`nstrict-peer-dependencies=false" -Encoding ASCII
+  foreach ($nm in @(
+    (Join-Path $BuildRoot "node_modules"),
+    (Join-Path $BuildRoot "apps\mobile\node_modules"),
+    (Join-Path $BuildRoot "packages\core\node_modules")
+  )) {
+    if (Test-Path (Join-Path $nm ".pnpm")) {
+      Remove-Item -Recurse -Force $nm
+    }
   }
-  & $pnpmBin install --frozen-lockfile --filter @mpmv/core --filter @mpmv/mobile
+  if (Test-Path (Join-Path $BuildRoot "apps\mobile\node_modules\.bin")) {
+    Remove-Item -Recurse -Force (Join-Path $BuildRoot "apps\mobile\node_modules")
+  }
+  $pnpmBin = Join-Path $RepoRoot "node_modules\.bin\pnpm.cmd"
+  & $pnpmBin install --frozen-lockfile --reporter=append-only --filter @mpmv/core --filter @mpmv/mobile
   if ($LASTEXITCODE -ne 0) { throw "pnpm install falhou." }
 
   Write-Host "[3/5] Gerando projeto nativo Android (expo prebuild) ..."
   Push-Location (Join-Path $BuildRoot "apps\mobile")
   try {
-    & $pnpmBin exec expo prebuild --platform android --clean --non-interactive
+    $expoCli = Join-Path $BuildRoot "node_modules\expo\bin\cli"
+    & node $expoCli prebuild --platform android --clean
     if ($LASTEXITCODE -ne 0) { throw "expo prebuild falhou." }
 
-    # Configura local.properties com sdk.dir
+    # Configura local.properties com sdk.dir e encurta .cxx para C:/m/c (evita MAX_PATH 260 do Ninja no Windows)
     $sdkEscaped = $env:ANDROID_HOME.Replace("\", "\\")
     Set-Content -Path "android\local.properties" -Value "sdk.dir=$sdkEscaped" -Encoding ASCII
+    $appGradle = Join-Path (Get-Location) "android\app\build.gradle"
+    $gradleContent = Get-Content -Raw $appGradle
+    if ($gradleContent -notmatch "buildStagingDirectory") {
+      $gradleContent = $gradleContent -replace "android\s*\{", "android {`n    externalNativeBuild { cmake { buildStagingDirectory file('C:/m/c') } }"
+      [System.IO.File]::WriteAllText($appGradle, $gradleContent, (New-Object System.Text.UTF8Encoding $false))
+    }
 
     Write-Host "[4/5] Compilando APK Release com Gradle (arm64-v8a) ..."
     Push-Location "android"
