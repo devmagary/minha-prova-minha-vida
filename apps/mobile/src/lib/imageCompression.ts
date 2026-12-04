@@ -8,6 +8,7 @@ export interface CompressedPhotoResult {
   sizeBytes: number;
   sizeKb: number;
   blob?: Blob;
+  base64?: string;
 }
 
 async function compressOnWeb(uri: string, maxBytes: number): Promise<CompressedPhotoResult> {
@@ -87,6 +88,7 @@ export async function compressOmrPhoto(
 
   let bestUri = uri;
   let bestBytes = maxBytes + 1;
+  let bestBase64: string | undefined;
 
   for (const width of [1600, 1280]) {
     for (const compress of [0.84, 0.68, 0.52]) {
@@ -98,11 +100,13 @@ export async function compressOmrPhoto(
       const approxBytes = res.base64 ? Math.floor((res.base64.length * 3) / 4) : maxBytes;
       bestUri = res.uri;
       bestBytes = approxBytes;
+      bestBase64 = res.base64;
       if (approxBytes <= maxBytes) {
         return {
           uri: res.uri,
           sizeBytes: approxBytes,
           sizeKb: Number((approxBytes / 1024).toFixed(1)),
+          base64: res.base64,
         };
       }
     }
@@ -112,5 +116,6 @@ export async function compressOmrPhoto(
     uri: bestUri,
     sizeBytes: bestBytes,
     sizeKb: Number((bestBytes / 1024).toFixed(1)),
+    base64: bestBase64,
   };
 }

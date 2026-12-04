@@ -76,6 +76,18 @@ export async function persistQueuePhoto(tempUri: string, id: string): Promise<st
   return dest.uri;
 }
 
+export async function readPhotoAsBase64(photoUri: string): Promise<string> {
+  if (photoUri.startsWith("data:")) {
+    return photoUri.includes(",") ? photoUri.split(",").pop() || "" : photoUri;
+  }
+  const normalized =
+    photoUri.startsWith("file://") || photoUri.startsWith("content://")
+      ? photoUri
+      : `file://${photoUri}`;
+  const file = new File(normalized);
+  return file.base64();
+}
+
 export async function insertQueueRow(row: StoredQueuedScan): Promise<void> {
   const db = await getDb();
   await db.runAsync(

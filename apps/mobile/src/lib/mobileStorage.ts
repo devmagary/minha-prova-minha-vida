@@ -8,6 +8,7 @@ export {
   markQueueRowError,
   markQueueRowSynced,
   persistQueuePhoto,
+  readPhotoAsBase64,
   resetQueueRowPending,
   setConfigEntry,
 } from "./mobileStorage.native";

@@ -41,6 +41,23 @@ export async function setConfigEntry(key: string, value: string): Promise<void> 
   writeJson(CONFIG_KEY, map);
 }
 
+export async function readPhotoAsBase64(photoUri: string): Promise<string> {
+  if (photoUri.startsWith("data:")) {
+    return photoUri.includes(",") ? photoUri.split(",").pop() || "" : photoUri;
+  }
+  const res = await fetch(photoUri);
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.includes(",") ? result.split(",").pop() || "" : result);
+    };
+    reader.onerror = () => reject(new Error("Falha ao ler imagem."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function persistQueuePhoto(tempUri: string): Promise<string> {
   if (
     tempUri.startsWith("blob:") &&

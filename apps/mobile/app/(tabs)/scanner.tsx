@@ -174,6 +174,7 @@ export default function ScannerScreen() {
           jobCode: effectiveJobCode,
           photoUri: compressed.uri,
           fileBlob: compressed.blob,
+          fileBase64: compressed.base64,
           studentId: selectedStudentId,
           discursiveScore: discScore,
         });

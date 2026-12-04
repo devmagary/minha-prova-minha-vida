@@ -23,19 +23,48 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
     const details = await getPrintJobDetails(params.jobId, user.email);
     if (!details) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
 
-    const form = await req.formData();
-    const file = form.get("file");
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "Envie a imagem do cartão-resposta." }, { status: 400 });
+    const contentType = (req.headers.get("content-type") || "").toLowerCase();
+    let fileBlob: Blob;
+    let fileName = "scan.jpg";
+    let studentIdOverride: string | null = null;
+    let discursiveScore = 0;
+
+    if (contentType.includes("application/json")) {
+      const body = (await req.json()) as {
+        fileBase64?: string;
+        fileName?: string;
+        studentId?: string | null;
+        discursiveScore?: number | string;
+      };
+      const rawB64 = (body.fileBase64 || "").trim();
+      if (!rawB64) {
+        return NextResponse.json({ error: "Envie a imagem do cartão-resposta." }, { status: 400 });
+      }
+      const cleanB64 = rawB64.includes(",") ? rawB64.split(",").pop() || "" : rawB64;
+      const buf = Buffer.from(cleanB64, "base64");
+      if (buf.length === 0) {
+        return NextResponse.json({ error: "Imagem inválida ou vazia." }, { status: 400 });
+      }
+      fileBlob = new Blob([buf], { type: "image/jpeg" });
+      fileName = body.fileName || "cartao-resposta.jpg";
+      studentIdOverride = (body.studentId || "").trim() || null;
+      discursiveScore = Number(body.discursiveScore) || 0;
+    } else {
+      const form = await req.formData();
+      const file = form.get("file");
+      if (!(file instanceof File)) {
+        return NextResponse.json({ error: "Envie a imagem do cartão-resposta." }, { status: 400 });
+      }
+      fileBlob = file;
+      fileName = file.name || "scan.jpg";
+      studentIdOverride = (form.get("studentId")?.toString() || "").trim() || null;
+      const discursiveRaw = form.get("discursiveScore")?.toString();
+      discursiveScore = discursiveRaw ? Number(discursiveRaw) || 0 : 0;
     }
 
-    const studentIdOverride = (form.get("studentId")?.toString() || "").trim() || null;
-    const discursiveRaw = form.get("discursiveScore")?.toString();
-    const discursiveScore = discursiveRaw ? Number(discursiveRaw) || 0 : 0;
-
     const omr = await callEngineOmrGrade({
-      fileBlob: file,
-      fileName: file.name || "scan.jpg",
+      fileBlob,
+      fileName,
       qrHmacSecret: getQrHmacSecret(),
       tfScoringMode: details.job.tfScoringMode,
     });

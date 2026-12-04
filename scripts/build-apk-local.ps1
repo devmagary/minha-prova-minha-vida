@@ -1,4 +1,4 @@
-# Script local de compilacao Android APK fora do OneDrive (sem espacos no caminho)
+﻿# Script local de compilacao Android APK fora do OneDrive (sem espacos no caminho)
 # Uso: powershell -ExecutionPolicy Bypass -File scripts/build-apk-local.ps1
 
 $ErrorActionPreference = "Stop"
@@ -66,12 +66,16 @@ try {
   & $pnpmBin install --frozen-lockfile --reporter=append-only --filter @mpmv/core --filter @mpmv/mobile
   if ($LASTEXITCODE -ne 0) { throw "pnpm install falhou." }
 
-  Write-Host "[3/5] Gerando projeto nativo Android (expo prebuild) ..."
+  Write-Host "[3/5] Verificando projeto nativo Android (expo prebuild) ..."
   Push-Location (Join-Path $BuildRoot "apps\mobile")
   try {
-    $expoCli = Join-Path $BuildRoot "node_modules\expo\bin\cli"
-    & node $expoCli prebuild --platform android --clean
-    if ($LASTEXITCODE -ne 0) { throw "expo prebuild falhou." }
+    if (-not (Test-Path "android\gradlew.bat")) {
+      $expoCli = Join-Path $BuildRoot "node_modules\expo\bin\cli"
+      & node $expoCli prebuild --platform android --clean
+      if ($LASTEXITCODE -ne 0) { throw "expo prebuild falhou." }
+    } else {
+      Write-Host "Projeto android/ ja existe em C:\m — reutilizando cache nativo CMake/Gradle!"
+    }
 
     # Configura local.properties com sdk.dir e encurta .cxx para C:/m/c (evita MAX_PATH 260 do Ninja no Windows)
     $sdkEscaped = $env:ANDROID_HOME.Replace("\", "\\")
@@ -83,10 +87,10 @@ try {
       [System.IO.File]::WriteAllText($appGradle, $gradleContent, (New-Object System.Text.UTF8Encoding $false))
     }
 
-    Write-Host "[4/5] Compilando APK Release com Gradle (arm64-v8a) ..."
+    Write-Host "[4/5] Compilando APK Release com Gradle (arm64-v8a,x86_64) ..."
     Push-Location "android"
     try {
-      & .\gradlew.bat :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      & .\gradlew.bat :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a,x86_64" --no-daemon
       if ($LASTEXITCODE -ne 0) { throw "gradlew assembleRelease falhou." }
     } finally {
       Pop-Location

@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import type { ReleaseLevel } from "@mpmv/core";
+import { readPhotoAsBase64 } from "./mobileStorage";
 import { loadAppSettings, saveAppSettings } from "./settings";
 
 export interface MobileJobItem {
@@ -346,44 +347,43 @@ export async function uploadOmrPhoto(params: {
   jobCode: string;
   photoUri: string;
   fileBlob?: Blob;
+  fileBase64?: string;
   studentId?: string | null;
   discursiveScore?: number;
 }): Promise<MobileSubmissionResponse> {
-  const form = new FormData();
-  if (params.fileBlob) {
-    form.append("file", params.fileBlob, "cartao-resposta.jpg");
-  } else if (Platform.OS === "web") {
-    const fileRes = await fetch(params.photoUri);
-    const blob = await fileRes.blob();
-    form.append("file", blob, "cartao-resposta.jpg");
+  let res: Response;
+  if (Platform.OS !== "web" && !params.fileBlob) {
+    const fileBase64 = params.fileBase64 || (await readPhotoAsBase64(params.photoUri));
+    res = await apiFetch(`/api/jobs/${encodeURIComponent(params.jobCode)}/grade-upload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileBase64,
+        fileName: "cartao-resposta.jpg",
+        studentId: params.studentId ?? null,
+        discursiveScore: typeof params.discursiveScore === "number" ? params.discursiveScore : 0,
+      }),
+    });
   } else {
-    const normalizedUri =
-      params.photoUri.startsWith("file://") ||
-      params.photoUri.startsWith("content://") ||
-      params.photoUri.startsWith("http://") ||
-      params.photoUri.startsWith("https://")
-        ? params.photoUri
-        : `file://${params.photoUri}`;
-    form.append(
-      "file",
-      {
-        uri: normalizedUri,
-        name: "cartao-resposta.jpg",
-        type: "image/jpeg",
-      } as unknown as Blob,
-    );
+    const form = new FormData();
+    if (params.fileBlob) {
+      form.append("file", params.fileBlob, "cartao-resposta.jpg");
+    } else {
+      const fileRes = await fetch(params.photoUri);
+      const blob = await fileRes.blob();
+      form.append("file", blob, "cartao-resposta.jpg");
+    }
+    if (params.studentId) {
+      form.append("studentId", params.studentId);
+    }
+    if (typeof params.discursiveScore === "number") {
+      form.append("discursiveScore", String(params.discursiveScore));
+    }
+    res = await apiFetch(`/api/jobs/${encodeURIComponent(params.jobCode)}/grade-upload`, {
+      method: "POST",
+      body: form,
+    });
   }
-  if (params.studentId) {
-    form.append("studentId", params.studentId);
-  }
-  if (typeof params.discursiveScore === "number") {
-    form.append("discursiveScore", String(params.discursiveScore));
-  }
-
-  const res = await apiFetch(`/api/jobs/${encodeURIComponent(params.jobCode)}/grade-upload`, {
-    method: "POST",
-    body: form,
-  });
   const rawText = await res.text();
   let data: (MobileSubmissionResponse & { error?: string }) | null = null;
   try {
@@ -392,6 +392,12 @@ export async function uploadOmrPhoto(params: {
     data = null;
   }
   if (!res.ok || !data?.submission) {
+    console.warn("[MPMV-UPLOAD]", {
+      status: res.status,
+      url: `/api/jobs/${params.jobCode}/grade-upload`,
+      photoUri: params.photoUri,
+      bodyPreview: rawText.slice(0, 300),
+    });
     throw new ApiClientError(data?.error || toFriendlyNetworkError(null, res.status), res.status);
   }
   return data;
