@@ -89,7 +89,7 @@ export default function AvaliacoesPage() {
         onSubmit={handleCreate}
         className="bg-white rounded-xl border border-slate-200 p-4 mb-6 flex flex-wrap items-end gap-3"
       >
-        <div className="flex-1 min-w-[220px]">
+        <div className="w-full sm:flex-1 sm:min-w-[220px]">
           <label className="block text-xs font-semibold text-slate-600 mb-1">
             Título da Nova Avaliação
           </label>
@@ -99,17 +99,17 @@ export default function AvaliacoesPage() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Ex: Prova Bimestral de Cálculo I"
-            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            className="w-full min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm"
           />
         </div>
-        <div>
+        <div className="w-full sm:w-auto">
           <label className="block text-xs font-semibold text-slate-600 mb-1">
             Modo de Impressão Inicial
           </label>
           <select
             value={preset}
             onChange={(e) => setPreset(e.target.value as LayoutPresetId)}
-            className="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+            className="w-full sm:w-auto min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
           >
             {Object.values(LAYOUT_PRESETS).map((p) => (
               <option key={p.id} value={p.id}>
@@ -121,7 +121,7 @@ export default function AvaliacoesPage() {
         <button
           type="submit"
           disabled={creating}
-          className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
+          className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
         >
           <Plus className="w-4 h-4" />
           Criar e Montar

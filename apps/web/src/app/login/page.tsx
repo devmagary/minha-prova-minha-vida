@@ -111,8 +111,8 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-900 p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8">
+    <div className="min-h-screen flex items-center justify-center bg-slate-900 p-3 sm:p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-5 sm:p-8">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
             <Lock className="w-5 h-5" />
@@ -139,7 +139,7 @@ export default function LoginPage() {
                 setError("");
                 setInfo("");
               }}
-              className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
+              className={`min-h-[44px] py-1.5 rounded-md text-xs font-semibold transition-colors ${
                 tab === item.id
                   ? "bg-white text-indigo-700 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"

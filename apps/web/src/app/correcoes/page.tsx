@@ -46,14 +46,14 @@ export default function CorrecoesPage() {
                 href={`/correcoes/${job.id}`}
                 className="bg-white rounded-xl border border-slate-200 p-5 hover:border-indigo-400 flex flex-wrap items-center justify-between gap-4"
               >
-                <div className="flex items-start gap-3">
-                  <ClipboardCheck className="w-5 h-5 text-indigo-600 mt-0.5" />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 text-white">
+                <div className="flex items-start gap-3 min-w-0">
+                  <ClipboardCheck className="w-5 h-5 text-indigo-600 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 text-white shrink-0">
                         {job.publicJobCode}
                       </span>
-                      <h3 className="font-bold text-slate-900">{job.title}</h3>
+                      <h3 className="font-bold text-slate-900 break-words">{job.title}</h3>
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
                       {job.totalVariations}{" "}

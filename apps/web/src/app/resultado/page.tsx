@@ -56,8 +56,8 @@ export default function StudentResultPortalPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-7 space-y-6">
+    <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-4 sm:p-7 space-y-5 sm:space-y-6">
         <div className="text-center space-y-1">
           <div className="text-xs font-bold uppercase tracking-widest text-indigo-600">
             Minha Prova Minha Vida

@@ -193,7 +193,7 @@ export default function QuestoesPage() {
         <button
           type="button"
           onClick={openNewModal}
-          className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
+          className="inline-flex items-center gap-2 min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
         >
           <Plus className="w-4 h-4" />
           Nova Questão
@@ -201,7 +201,7 @@ export default function QuestoesPage() {
       }
     >
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5 flex flex-wrap gap-3 items-center">
-        <div className="flex-1 min-w-[220px] flex items-center gap-2 border border-slate-300 rounded-lg px-3 py-2">
+        <div className="w-full sm:flex-1 sm:min-w-[220px] flex items-center gap-2 border border-slate-300 rounded-lg px-3 min-h-[44px]">
           <Search className="w-4 h-4 text-slate-400" />
           <input
             type="text"

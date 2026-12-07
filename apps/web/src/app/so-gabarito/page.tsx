@@ -139,7 +139,7 @@ export default function SoGabaritoPage() {
       subtitle="Imprima 1, 2 ou 4 cartões-resposta por folha para corrigir rapidamente pela câmera do celular."
     >
       <form onSubmit={handleGenerate} className="space-y-5">
-        <div className="bg-white rounded-xl border border-slate-200 p-5 grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-5 grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="sm:col-span-2 lg:col-span-2">
             <label className="block text-xs font-semibold text-slate-600 mb-1">Título</label>
             <input

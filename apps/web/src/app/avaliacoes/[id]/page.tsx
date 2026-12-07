@@ -434,7 +434,7 @@ export default function ExamBuilderPage() {
                   void handleGenerate("preview");
                 }
               }}
-              className={`px-3 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
+              className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
                 active
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -953,7 +953,7 @@ export default function ExamBuilderPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
               {(
                 [
                   { side: "top", label: "Superior" },

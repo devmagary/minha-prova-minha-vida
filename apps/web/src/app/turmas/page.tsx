@@ -501,11 +501,11 @@ export default function TurmasPage() {
                       value={pin}
                       onChange={(e) => setPin(e.target.value)}
                       placeholder="PIN (opc.)"
-                      className="w-24 border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                      className="flex-1 sm:w-24 min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
                     />
                     <button
                       type="submit"
-                      className="inline-flex items-center justify-center bg-slate-900 text-white px-3 rounded-lg hover:bg-slate-800"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center bg-slate-900 text-white px-3 rounded-lg hover:bg-slate-800"
                       title="Adicionar aluno"
                     >
                       <UserPlus className="w-4 h-4" />
@@ -515,7 +515,88 @@ export default function TurmasPage() {
                 {feedback ? <p className="text-xs text-emerald-700 font-medium">{feedback}</p> : null}
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+              {/* Cards mobile (< md) */}
+              <div className="md:hidden space-y-2.5">
+                {students.map((s) => (
+                  <div key={s.id} className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2">
+                    {editingStudentId === s.id ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={editStEnrollment}
+                          onChange={(e) => setEditStEnrollment(e.target.value)}
+                          placeholder="Matrícula"
+                          className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={editStName}
+                          onChange={(e) => setEditStName(e.target.value)}
+                          placeholder="Nome completo"
+                          className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editStPin}
+                          onChange={(e) => setEditStPin(e.target.value)}
+                          placeholder="PIN Consulta"
+                          className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveStudentEdit()}
+                            className="flex-1 min-h-[44px] rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                          >
+                            <Check className="w-4 h-4" /> Salvar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingStudentId(null)}
+                            className="flex-1 min-h-[44px] rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1"
+                          >
+                            <X className="w-4 h-4" /> Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-900 truncate">{s.fullName}</div>
+                          <div className="text-xs font-mono text-slate-500">
+                            Matrícula: {s.enrollmentCode} · PIN: {s.lookupPin || "—"}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStudentId(s.id);
+                              setEditStEnrollment(s.enrollmentCode);
+                              setEditStName(s.fullName);
+                              setEditStPin(s.lookupPin || "");
+                            }}
+                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+                            title="Editar aluno/PIN"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteStudent(s.id, s.fullName)}
+                            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            title="Remover/Arquivar aluno"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                     <tr>
