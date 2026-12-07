@@ -89,6 +89,10 @@ export default function ExamBuilderPage() {
   examRef.current = exam;
 
   useEffect(() => {
+    void fetch("/api/engine/warmup").catch(() => {});
+  }, []);
+
+  useEffect(() => {
     void Promise.all([
       fetch(`/api/exams/${params.id}`).then((r) => (r.ok ? r.json() : null)),
       fetch("/api/questions?scope=all").then((r) => (r.ok ? r.json() : { questions: [] })),

@@ -41,6 +41,7 @@ export default function SoGabaritoPage() {
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
+    void fetch("/api/engine/warmup").catch(() => {});
     void fetch("/api/classes")
       .then((r) => (r.ok ? r.json() : { classes: [] }))
       .then((d: { classes: Array<ClassDTO & { studentCount: number }> }) => setClasses(d.classes));
