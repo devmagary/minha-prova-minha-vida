@@ -33,6 +33,9 @@ trabalho/
 npm-debug.log*
 pnpm-debug.log*
 
+# Rust / Cargo
+target/
+
 # Sistema operacional e IDEs
 .DS_Store
 Thumbs.db

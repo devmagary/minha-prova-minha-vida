@@ -1,0 +1,412 @@
+{
+  "fixtures": [
+    {
+      "file": "v1_clean.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "FIX-V1-01-V01",
+      "expectedJobCode": "FIX-V1-01",
+      "expectedStudentCode": "20269001",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 7.0,
+      "expectedScoreAllOrNothing": 5.0,
+      "expectedNeedsReview": false,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            1
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            0
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 4,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F",
+            "F"
+          ],
+          "isCorrect": false
+        },
+        {
+          "order": 5,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "F",
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    },
+    {
+      "file": "v1_rotated_4deg_persp.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "FIX-V1-01-V01",
+      "expectedJobCode": "FIX-V1-01",
+      "expectedStudentCode": "20269001",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 7.0,
+      "expectedScoreAllOrNothing": 5.0,
+      "expectedNeedsReview": false,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            1
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            0
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 4,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F",
+            "F"
+          ],
+          "isCorrect": false
+        },
+        {
+          "order": 5,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "F",
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    },
+    {
+      "file": "v1_rotated_neg6deg_shadow.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "FIX-V1-01-V01",
+      "expectedJobCode": "FIX-V1-01",
+      "expectedStudentCode": "20269001",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 7.0,
+      "expectedScoreAllOrNothing": 5.0,
+      "expectedNeedsReview": false,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            1
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            0
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 4,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F",
+            "F"
+          ],
+          "isCorrect": false
+        },
+        {
+          "order": 5,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "F",
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    },
+    {
+      "file": "v1_blue_pen_lowlight.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "FIX-V1-01-V01",
+      "expectedJobCode": "FIX-V1-01",
+      "expectedStudentCode": "20269001",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 7.0,
+      "expectedScoreAllOrNothing": 5.0,
+      "expectedNeedsReview": false,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            1
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            0
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 4,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F",
+            "F"
+          ],
+          "isCorrect": false
+        },
+        {
+          "order": 5,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "F",
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    },
+    {
+      "file": "v1_double_mark_and_blank.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "FIX-V1-01-V01",
+      "expectedJobCode": "FIX-V1-01",
+      "expectedStudentCode": "20269001",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 6.0,
+      "expectedScoreAllOrNothing": 6.0,
+      "expectedNeedsReview": true,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            1
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "blank",
+          "selectedIndices": [],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "multiple_marked",
+          "selectedIndices": [
+            1,
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 4,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F",
+            "T"
+          ],
+          "isCorrect": true
+        },
+        {
+          "order": 5,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "F",
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    },
+    {
+      "file": "v1_answer_sheet_only.jpg",
+      "secret": "fixture-secret-v1",
+      "expectedVariationCode": "SG-FIX-01-A01",
+      "expectedJobCode": "SG-FIX-01",
+      "expectedStudentCode": "20269002",
+      "expectedMaxObjectiveScore": 10.0,
+      "expectedScoreProportional": 8.5,
+      "expectedScoreAllOrNothing": 8.5,
+      "expectedNeedsReview": false,
+      "expectedQuestions": [
+        {
+          "order": 1,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            0
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 2,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            4
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 3,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            2
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 4,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            3
+          ],
+          "tfMarks": [],
+          "isCorrect": false
+        },
+        {
+          "order": 5,
+          "type": "mc",
+          "status": "marked_single",
+          "selectedIndices": [
+            3
+          ],
+          "tfMarks": [],
+          "isCorrect": true
+        },
+        {
+          "order": 6,
+          "type": "tf",
+          "status": "marked_single",
+          "selectedIndices": [],
+          "tfMarks": [
+            "T",
+            "F"
+          ],
+          "isCorrect": true
+        }
+      ]
+    }
+  ]
+}
