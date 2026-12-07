@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const rootDir = process.cwd();
-const targetSubdir = process.argv[2] || path.join("services", "exam-engine-rs");
+const targetSubdir = process.argv[2] || path.join("services", "exam-engine");
 const srcCrateDir = path.join(rootDir, "packages", "omr-core-rs");
 const destCrateDir = path.join(rootDir, targetSubdir, "vendor", "omr-core-rs");
 

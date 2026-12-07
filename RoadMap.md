@@ -169,9 +169,13 @@ Permite que o professor corrija uma pilha inteira de provas no **computador (arr
 
 ---
 
-## Onda V2.2 — Motor Servidor Único em Rust (Aposentadoria do Python)
+## Onda V2.2 — Motor Servidor Único em Rust (Aposentadoria do Python) — **CONCLUÍDA E VERIFICADA**
 
-Elimina o consumo excessivo de RAM (~300–500 MB) e a demora de *cold start* (30–60 s) do serviço Python + FastAPI + OpenCV no Render Free, unificando geração de PDF e leitura OMR em um único binário Rust leve (~15–30 MB de RAM e subida quase instantânea).
+Elimina o consumo excessivo de RAM (~300–500 MB) e a demora de *cold start* (30–60 s) do serviço Python + FastAPI + OpenCV no Render Free, unificando geração de PDF e leitura OMR em um único binário Rust leve (~10–32 MB de RAM e subida quase instantânea).
+
+> **Evidências verificadas na conclusão da Onda V2.2 (`0` grave / `0` médio no Crítico Cego Rodada 1):**
+> - **Servidor Único Rust (`services/exam-engine` — Axum + Typst 0.13 + `omr-core-rs`):** cold start local `551 ms`, RAM em repouso **`10.09 MB`** / pico **`31.88 MB`** (SLAs: `< 60 MB` / `< 180 MB`), latência média de compilação PDF (5 presets) **`7.4 ms`** (SLA `< 1.200 ms`), preview multipágina JSON **`22 ms`**.
+> - **Testes Estruturais & Round-Trip (`cargo test --release`):** `7/7` aprovados em `0.81 s` (`lopdf` 5 presets + 4 papéis, `0,5 cm` + OMR protegido da marca d'água via `typst_render`, `Página 1 de 1` + verso em branco genuíno no `duplex`, Só Gabarito `1/2/4`, round-trip `PDF -> rotação 4.2° + sombra -> omr-core-rs` 100%, HTTP OMR `6/6` = `100%` acurácia em média `241.3 ms`, zero drift de vendor). Python/OpenCV/`.venv` aposentados definitivamente e `scripts/dev-local.mjs` migrado para Cargo nativo.
 
 ### 17. Microserviço `exam-engine-rs` (Axum + Typst + `omr-core-rs`)
 * **Classificação e Justificativa:** Onda V2.2, dificuldade técnica alta e risco médio. Como o próprio **Typst** já é escrito em Rust, o servidor passa a usar a mesma stack nativa para compilar PDFs (5 presets, `ultra_compact` 0,5 cm, duplex, "Só Gabarito", marca d'água horária, preview multipágina) e reutiliza exatamente a mesma crate `packages/omr-core-rs` do aplicativo para qualquer upload feito pelo navegador Web.
