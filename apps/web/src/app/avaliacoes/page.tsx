@@ -141,7 +141,7 @@ export default function AvaliacoesPage() {
               key={item.id}
               type="button"
               onClick={() => setScope(item.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+              className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border ${
                 scope === item.id
                   ? "bg-indigo-600 text-white border-indigo-600"
                   : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
@@ -151,17 +151,17 @@ export default function AvaliacoesPage() {
             </button>
           ))}
         </div>
-        <form onSubmit={handleJoinGroup} className="flex flex-wrap items-center gap-2">
+        <form onSubmit={handleJoinGroup} className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <input
             type="text"
             value={inviteCode}
             onChange={(e) => setInviteCode(e.target.value)}
             placeholder="Código do grupo (ex: GRP-AB12CD)"
-            className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64"
+            className="min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-xs w-full sm:w-64"
           />
           <button
             type="submit"
-            className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+            className="min-h-[44px] px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
           >
             Entrar em Grupo
           </button>
@@ -203,14 +203,14 @@ export default function AvaliacoesPage() {
                 <button
                   type="button"
                   onClick={() => void handleDeleteExam(exam.id, exam.title)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:bg-red-50 px-2 py-1 rounded"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 px-3 py-2 rounded-lg"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                   Excluir
                 </button>
                 <Link
                   href={`/avaliacoes/${exam.id}`}
-                  className="inline-flex items-center text-xs font-semibold text-indigo-600 hover:underline"
+                  className="min-h-[44px] inline-flex items-center px-2 text-xs font-semibold text-indigo-600 hover:underline"
                 >
                   Abrir Montador <ArrowRight className="w-3.5 h-3.5 ml-1" />
                 </Link>

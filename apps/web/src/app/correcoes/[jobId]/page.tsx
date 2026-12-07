@@ -27,6 +27,8 @@ export default function JobDetailPage() {
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [message, setMessage] = useState("");
+  const [batchReviewCount, setBatchReviewCount] = useState(0);
+  const [reviewFilter, setReviewFilter] = useState<"all" | "pending_review">("all");
   const [auditImage, setAuditImage] = useState<string | null>(null);
 
   async function loadDetails() {
@@ -161,10 +163,11 @@ export default function JobDetailPage() {
       }
 
       setBatchProgress({ done: files.length, total: files.length });
+      setBatchReviewCount(reviewCount);
       const parts = [
-        `${okCount} ${okCount === 1 ? "folha corrigida" : "folhas corrigidas"} localmente no navegador.`,
+        `${okCount} ${okCount === 1 ? "folha processada" : "folhas processadas"} localmente no navegador.`,
       ];
-      if (reviewCount > 0) parts.push(`${reviewCount} precisam conferência.`);
+      if (reviewCount > 0) parts.push(`${reviewCount} marcações precisam conferência.`);
       if (errors.length > 0) parts.push(`Falhas (${errors.length}): ${errors.slice(0, 3).join(" | ")}`);
       setMessage(parts.join(" "));
       await loadDetails();
@@ -206,6 +209,10 @@ export default function JobDetailPage() {
       </TeacherShell>
     );
   }
+
+  const pendingReviewSubmissions = submissions.filter((s) => s.status === "pending_review");
+  const visibleSubmissions =
+    reviewFilter === "pending_review" ? pendingReviewSubmissions : submissions;
 
   return (
     <TeacherShell
@@ -341,10 +348,52 @@ export default function JobDetailPage() {
       </div>
 
       {message ? (
-        <div className="mb-4 p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-medium">
-          {message}
+        <div className="mb-4 p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-medium flex flex-wrap items-center justify-between gap-2">
+          <span>{message}</span>
+          {batchReviewCount > 0 || pendingReviewSubmissions.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setReviewFilter("pending_review");
+                document.getElementById("submissions-list")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0"
+            >
+              Ver folhas para conferir ({pendingReviewSubmissions.length})
+            </button>
+          ) : null}
         </div>
       ) : null}
+
+      <div id="submissions-list" className="bg-white rounded-xl border border-slate-200 p-3.5 mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-bold text-slate-700">
+          Folhas corrigidas neste lote ({submissions.length})
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setReviewFilter("all")}
+            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+              reviewFilter === "all"
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white text-slate-700 border-slate-300"
+            }`}
+          >
+            Todas ({submissions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setReviewFilter("pending_review")}
+            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+              reviewFilter === "pending_review"
+                ? "bg-amber-600 text-white border-amber-600"
+                : "bg-white text-amber-800 border-amber-300"
+            }`}
+          >
+            Precisam Conferência ({pendingReviewSubmissions.length})
+          </button>
+        </div>
+      </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
@@ -367,15 +416,24 @@ export default function JobDetailPage() {
 
       {/* Cards empilhados para mobile (< md) */}
       <div className="md:hidden space-y-3">
-        {submissions.length === 0 ? (
+        {visibleSubmissions.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500">
-            Nenhuma folha corrigida ainda. Selecione fotos acima ou abra a câmera em Corrigir.
+            {reviewFilter === "pending_review"
+              ? "Nenhuma folha pendente de conferência."
+              : "Nenhuma folha corrigida ainda. Selecione fotos acima ou abra a câmera em Corrigir."}
           </div>
         ) : (
-          submissions.map((sub) => (
+          visibleSubmissions.map((sub) => (
             <div key={sub.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-bold text-slate-900">{sub.variationCode}</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono text-xs font-bold text-slate-900">{sub.variationCode}</span>
+                  {sub.status === "pending_review" ? (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      Conferir
+                    </span>
+                  ) : null}
+                </div>
                 <span className="font-mono text-sm font-bold text-indigo-700">
                   {sub.finalScore.toFixed(2)} / {sub.maxScore.toFixed(2)}
                 </span>
@@ -447,16 +505,27 @@ export default function JobDetailPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {submissions.length === 0 ? (
+            {visibleSubmissions.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                  Nenhuma folha corrigida ainda. Selecione fotos acima ou use a câmera em Corrigir.
+                  {reviewFilter === "pending_review"
+                    ? "Nenhuma folha pendente de conferência."
+                    : "Nenhuma folha corrigida ainda. Selecione fotos acima ou use a câmera em Corrigir."}
                 </td>
               </tr>
             ) : (
-              submissions.map((sub) => (
+              visibleSubmissions.map((sub) => (
                 <tr key={sub.id}>
-                  <td className="px-4 py-3 font-mono text-xs font-bold">{sub.variationCode}</td>
+                  <td className="px-4 py-3 font-mono text-xs font-bold">
+                    <div className="flex items-center gap-2">
+                      <span>{sub.variationCode}</span>
+                      {sub.status === "pending_review" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          Conferir
+                        </span>
+                      ) : null}
+                    </div>
+                  </td>
                   <td className="px-4 py-3">
                     <select
                       value={sub.studentId || ""}

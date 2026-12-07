@@ -195,12 +195,8 @@ export default function CorrigirMobilePage() {
     setPreparingOffline(true);
     setBanner(null);
     try {
-      const { cachedJobs } = await prefetchOfflineSessionAndJobs(15);
+      await prefetchOfflineSessionAndJobs(15);
       await refreshLocalState();
-      setBanner({
-        tone: "ok",
-        text: `Modo Offline pronto! ${cachedJobs} ${cachedJobs === 1 ? "prova salva" : "provas salvas"} no aparelho.`,
-      });
     } catch {
       setBanner({ tone: "err", text: "Não foi possível preparar os pacotes offline agora." });
     } finally {
@@ -707,7 +703,7 @@ export default function CorrigirMobilePage() {
             ) : (
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-xs font-bold uppercase tracking-wider text-indigo-600">
                       Folha Corrigida ({gradedResult.elapsedMs} ms)
                     </div>
@@ -715,9 +711,9 @@ export default function CorrigirMobilePage() {
                       {gradedResult.omr.variationCode}
                     </h3>
                   </div>
-                  <div className="text-right">
-                    <div className="text-xs text-slate-500">Nota Objetiva</div>
-                    <div className="text-2xl font-extrabold text-emerald-700 font-mono">
+                  <div className="flex flex-col items-end">
+                    <div className="text-xs font-medium text-slate-500">Nota Objetiva</div>
+                    <div className="text-2xl font-extrabold text-emerald-700 font-mono leading-tight">
                       {gradedResult.omr.objectiveScore.toFixed(2)} /{" "}
                       {gradedResult.omr.maxObjectiveScore.toFixed(2)}
                     </div>
@@ -798,7 +794,7 @@ export default function CorrigirMobilePage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Envios salvos no aparelho ({pendingQueue.length})
+                  Provas aguardando envio ({pendingQueue.length})
                 </h3>
                 <p className="text-xs text-slate-500">
                   Sincronizam automaticamente quando houver conexão.

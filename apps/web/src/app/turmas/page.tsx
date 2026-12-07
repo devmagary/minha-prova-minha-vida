@@ -335,18 +335,18 @@ export default function TurmasPage() {
                       <button
                         type="button"
                         onClick={() => void handleSaveClassEdit()}
-                        className="p-1 rounded bg-emerald-600 text-white"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-emerald-600 text-white"
                         title="Salvar turma"
                       >
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingClassId(null)}
-                        className="p-1 rounded bg-slate-200 text-slate-700"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-slate-200 text-slate-700"
                         title="Cancelar"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -372,18 +372,18 @@ export default function TurmasPage() {
                           setEditClassName(c.name);
                           setEditClassPeriod(c.period);
                         }}
-                        className="p-1 text-slate-500 hover:text-indigo-600"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-indigo-600"
                         title="Editar turma"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
+                        <Edit3 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleDeleteClass(c.id, c.name)}
-                        className="p-1 text-slate-400 hover:text-red-600"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
                         title="Excluir turma"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -403,12 +403,12 @@ export default function TurmasPage() {
                     <button
                       type="button"
                       onClick={() => setPasteOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
                     >
                       <ClipboardPaste className="w-3.5 h-3.5" />
                       Colar Lista em Massa
                     </button>
-                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                    <label className="min-h-[44px] inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
                       Importar Planilha (Excel / CSV)
                       <input

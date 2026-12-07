@@ -25,7 +25,7 @@ const NAV_ITEMS = [
   { href: "/turmas", label: "Turmas", mobileLabel: "Turmas", icon: Users },
   { href: "/questoes", label: "Questões", mobileLabel: "Questões", icon: BookOpen },
   { href: "/so-gabarito", label: "Só Gabarito", mobileLabel: "Gabarito", icon: CheckSquare, desktopOnly: true },
-  { href: "/correcoes", label: "Correções", mobileLabel: "Envios", icon: ClipboardCheck },
+  { href: "/correcoes", label: "Correções", mobileLabel: "Notas", icon: ClipboardCheck },
 ];
 
 export function TeacherShell({
@@ -93,20 +93,22 @@ export function TeacherShell({
           <Link
             href="/resultado"
             target="_blank"
-            className="min-h-[44px] min-w-[44px] rounded-lg text-indigo-300 hover:bg-slate-800 inline-flex items-center justify-center"
+            className="min-h-[44px] px-2.5 rounded-lg text-indigo-300 hover:bg-slate-800 inline-flex items-center gap-1 text-[11px] font-semibold"
             aria-label="Portal do Aluno"
             title="Portal do Aluno"
           >
-            <ExternalLink className="w-4 h-4" />
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Portal</span>
           </Link>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="min-h-[44px] min-w-[44px] rounded-lg text-slate-300 hover:bg-red-950/60 hover:text-red-300 inline-flex items-center justify-center"
+            className="min-h-[44px] px-2.5 rounded-lg text-slate-300 hover:bg-red-950/60 hover:text-red-300 inline-flex items-center gap-1 text-[11px] font-semibold"
             aria-label="Sair do Painel"
             title="Sair do Painel"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sair</span>
           </button>
         </div>
       </div>
@@ -171,12 +173,12 @@ export function TeacherShell({
       </aside>
 
       <main className="flex-1 min-w-0 pb-20 md:pb-6">
-        <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
+        <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0 w-full sm:w-auto sm:flex-1">
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 break-words">{title}</h2>
             {subtitle ? <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{subtitle}</p> : null}
           </div>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+          {actions ? <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div> : null}
         </header>
         <div className="p-3 sm:p-6 max-w-7xl mx-auto">{children}</div>
       </main>

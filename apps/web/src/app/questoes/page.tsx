@@ -238,7 +238,7 @@ export default function QuestoesPage() {
         <button
           type="button"
           onClick={() => void loadQuestions()}
-          className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
+          className="min-h-[44px] px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800"
         >
           Filtrar
         </button>
@@ -248,7 +248,7 @@ export default function QuestoesPage() {
         <button
           type="button"
           onClick={() => setFilterScope("mine")}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+          className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border ${
             filterScope === "mine"
               ? "bg-indigo-600 text-white border-indigo-600"
               : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
@@ -259,7 +259,7 @@ export default function QuestoesPage() {
         <button
           type="button"
           onClick={() => setFilterScope("group")}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+          className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border ${
             filterScope === "group"
               ? "bg-indigo-600 text-white border-indigo-600"
               : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
@@ -303,7 +303,7 @@ export default function QuestoesPage() {
                   <button
                     type="button"
                     onClick={() => openEditModal(q)}
-                    className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
                     title="Editar"
                   >
                     <Edit3 className="w-4 h-4" />
@@ -311,7 +311,7 @@ export default function QuestoesPage() {
                   <button
                     type="button"
                     onClick={() => void handleDelete(q.id)}
-                    className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50"
                     title="Excluir"
                   >
                     <Trash2 className="w-4 h-4" />
