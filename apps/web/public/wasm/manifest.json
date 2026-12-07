@@ -3,10 +3,10 @@
   "target": "wasm32-unknown-unknown",
   "wasmFile": "omr_core_rs_bg.wasm",
   "jsFile": "omr_core_rs.js",
-  "rawBytes": 851385,
-  "rawKb": 831.43,
-  "gzipBytes": 342767,
-  "gzipKb": 334.73,
-  "sha256": "522e02cd8e6b27c3da964d56f70a146972fd5c782824425fd4c0ca69dabfd6d6",
-  "builtAt": "2026-12-07T18:27:07.321Z"
+  "rawBytes": 870203,
+  "rawKb": 849.81,
+  "gzipBytes": 348413,
+  "gzipKb": 340.25,
+  "sha256": "eddde58cd6d310dc3bad07e306c484fe8842e448b92c253d48d934acbb9ad10c",
+  "builtAt": "2026-12-07T23:55:44.223Z"
 }

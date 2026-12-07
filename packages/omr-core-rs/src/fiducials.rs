@@ -500,9 +500,9 @@ pub fn select_fiducial_quad(
                 let du = rx * qr_u[0] + ry * qr_u[1];
                 let dv = rx * qr_v[0] + ry * qr_v[1];
                 du >= 0.45 * qr_side
-                    && du <= 6.2 * qr_side
+                    && du <= 7.8 * qr_side
                     && dv >= -1.8 * qr_side
-                    && dv <= 6.5 * qr_side
+                    && dv <= 8.0 * qr_side
             })
             .cloned()
             .collect();

@@ -4,8 +4,250 @@ use image::{imageops::FilterType, GrayImage};
 use sha2::Sha256;
 
 pub const QR_PREFIX: &str = "MPMV1:";
+pub const QR_PREFIX_V2: &str = "MPMV2:";
 
 type HmacSha256 = Hmac<Sha256>;
+
+fn percent_decode(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("invalid_payload".to_string());
+            }
+            let hex_str = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .map_err(|_| "invalid_payload".to_string())?;
+            let val = u8::from_str_radix(hex_str, 16)
+                .map_err(|_| "invalid_payload".to_string())?;
+            out.push(val);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid_payload".to_string())
+}
+
+fn parse_mpmv2_body(body: &str) -> Result<serde_json::Value, String> {
+    let (meta_str, q_stream) = body
+        .split_once('|')
+        .filter(|(m, _)| !m.is_empty())
+        .ok_or_else(|| "invalid_payload".to_string())?;
+
+    let meta_parts: Vec<&str> = meta_str.split(';').collect();
+    if meta_parts.len() != 6 && meta_parts.len() != 9 {
+        return Err("invalid_payload".to_string());
+    }
+
+    let jc = percent_decode(meta_parts[0])?;
+    if jc.is_empty() {
+        return Err("invalid_schema".to_string());
+    }
+    let vi: u64 = meta_parts[1].parse().map_err(|_| "invalid_payload".to_string())?;
+    let vc = if meta_parts[2].is_empty() {
+        format!("{jc}.{vi}")
+    } else {
+        percent_decode(meta_parts[2])?
+    };
+    if vc.is_empty() {
+        return Err("invalid_schema".to_string());
+    }
+    let tfm = meta_parts[3];
+    if tfm != "p" && tfm != "a" {
+        return Err("invalid_schema".to_string());
+    }
+    let dn: u64 = meta_parts[4].parse().map_err(|_| "invalid_payload".to_string())?;
+    let dp: u64 = meta_parts[5].parse().map_err(|_| "invalid_payload".to_string())?;
+
+    let mut q_arr: Vec<serde_json::Value> = Vec::new();
+    let bytes = q_stream.as_bytes();
+    let mut i = 0usize;
+    let mut next_order: u64 = 1;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if (b'0'..=b'7').contains(&b) {
+            let k_val = (b - b'0') as u64;
+            q_arr.push(serde_json::json!({
+                "o": next_order,
+                "t": "mc",
+                "pc": dp,
+                "k": k_val,
+                "n": dn,
+            }));
+            next_order += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'_' {
+            q_arr.push(serde_json::json!({
+                "o": next_order,
+                "t": "mc",
+                "pc": dp,
+                "k": serde_json::Value::Null,
+                "n": dn,
+            }));
+            next_order += 1;
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            let rel_end = q_stream[i + 1..]
+                .find(')')
+                .ok_or_else(|| "invalid_payload".to_string())?;
+            let inner = &q_stream[i + 1..i + 1 + rel_end];
+            i = i + 1 + rel_end + 1;
+
+            if inner == "d" {
+                q_arr.push(serde_json::json!({
+                    "o": next_order,
+                    "t": "open",
+                    "pc": dp,
+                    "k": serde_json::Value::Null,
+                    "n": 0,
+                }));
+                next_order += 1;
+                continue;
+            }
+            if let Some(rest) = inner.strip_prefix("d:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.is_empty() || parts.len() > 2 {
+                    return Err("invalid_payload".to_string());
+                }
+                let pc = if parts[0].is_empty() {
+                    dp
+                } else {
+                    parts[0].parse().map_err(|_| "invalid_payload".to_string())?
+                };
+                let o = if parts.len() > 1 && !parts[1].is_empty() {
+                    parts[1].parse().map_err(|_| "invalid_payload".to_string())?
+                } else {
+                    next_order
+                };
+                if o == 0 {
+                    return Err("invalid_schema".to_string());
+                }
+                q_arr.push(serde_json::json!({
+                    "o": o,
+                    "t": "open",
+                    "pc": pc,
+                    "k": serde_json::Value::Null,
+                    "n": 0,
+                }));
+                next_order = o + 1;
+                continue;
+            }
+            if let Some(rest) = inner.strip_prefix("m:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.len() < 3 || parts.len() > 4 {
+                    return Err("invalid_payload".to_string());
+                }
+                let n = if parts[0].is_empty() {
+                    dn
+                } else {
+                    parts[0].parse().map_err(|_| "invalid_payload".to_string())?
+                };
+                let pc = if parts[1].is_empty() {
+                    dp
+                } else {
+                    parts[1].parse().map_err(|_| "invalid_payload".to_string())?
+                };
+                let k = if parts[2].is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    let kv: u64 = parts[2].parse().map_err(|_| "invalid_payload".to_string())?;
+                    serde_json::Value::from(kv)
+                };
+                let o = if parts.len() > 3 && !parts[3].is_empty() {
+                    parts[3].parse().map_err(|_| "invalid_payload".to_string())?
+                } else {
+                    next_order
+                };
+                if o == 0 {
+                    return Err("invalid_schema".to_string());
+                }
+                q_arr.push(serde_json::json!({
+                    "o": o,
+                    "t": "mc",
+                    "pc": pc,
+                    "k": k,
+                    "n": n,
+                }));
+                next_order = o + 1;
+                continue;
+            }
+            if let Some(rest) = inner.strip_prefix("t:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.is_empty() || parts.len() > 4 {
+                    return Err("invalid_payload".to_string());
+                }
+                let mut k_arr: Vec<u8> = Vec::with_capacity(parts[0].len());
+                for ch in parts[0].bytes() {
+                    match ch {
+                        b'1' => k_arr.push(1),
+                        b'0' => k_arr.push(0),
+                        _ => return Err("invalid_payload".to_string()),
+                    }
+                }
+                let pc = if parts.len() > 1 && !parts[1].is_empty() {
+                    parts[1].parse().map_err(|_| "invalid_payload".to_string())?
+                } else {
+                    dp
+                };
+                let o = if parts.len() > 2 && !parts[2].is_empty() {
+                    parts[2].parse().map_err(|_| "invalid_payload".to_string())?
+                } else {
+                    next_order
+                };
+                let explicit_n = if parts.len() > 3 && !parts[3].is_empty() {
+                    parts[3].parse().map_err(|_| "invalid_payload".to_string())?
+                } else {
+                    k_arr.len() as u64
+                };
+                if o == 0 {
+                    return Err("invalid_schema".to_string());
+                }
+                q_arr.push(serde_json::json!({
+                    "o": o,
+                    "t": "tf",
+                    "pc": pc,
+                    "k": k_arr,
+                    "n": explicit_n,
+                }));
+                next_order = o + 1;
+                continue;
+            }
+            return Err("invalid_payload".to_string());
+        }
+        return Err("invalid_payload".to_string());
+    }
+
+    let mut obj = serde_json::Map::new();
+    obj.insert("v".to_string(), serde_json::Value::from(1));
+    obj.insert("jc".to_string(), serde_json::Value::from(jc));
+    obj.insert("vi".to_string(), serde_json::Value::from(vi));
+    obj.insert("vc".to_string(), serde_json::Value::from(vc));
+    if meta_parts.len() == 9 {
+        let st_id = percent_decode(meta_parts[6])?;
+        let st_code = percent_decode(meta_parts[7])?;
+        let st_name = percent_decode(meta_parts[8])?;
+        obj.insert(
+            "st".to_string(),
+            serde_json::json!({
+                "id": st_id,
+                "code": st_code,
+                "name": st_name,
+            }),
+        );
+    }
+    obj.insert("tfm".to_string(), serde_json::Value::from(tfm));
+    obj.insert("q".to_string(), serde_json::Value::Array(q_arr));
+
+    Ok(serde_json::Value::Object(obj))
+}
 
 fn base64url_decode(s: &str) -> Result<Vec<u8>, String> {
     let trimmed = s.trim_end_matches('=');
@@ -18,10 +260,14 @@ pub fn verify_qr_payload(
     raw: &str,
     secret: Option<&str>,
 ) -> (bool, Option<serde_json::Value>, Option<String>) {
-    let Some(rest) = raw.strip_prefix(QR_PREFIX) else {
+    let (is_v2, rest) = if let Some(r) = raw.strip_prefix(QR_PREFIX_V2) {
+        (true, r)
+    } else if let Some(r) = raw.strip_prefix(QR_PREFIX) {
+        (false, r)
+    } else {
         return (false, None, Some("invalid_prefix".to_string()));
     };
-    let Some((body_b64, sig)) = rest.rsplit_once('.') else {
+    let Some((body_str, sig)) = rest.rsplit_once('.') else {
         return (false, None, Some("malformed_token".to_string()));
     };
 
@@ -29,7 +275,7 @@ pub fn verify_qr_payload(
         let Ok(mut mac) = HmacSha256::new_from_slice(sec.as_bytes()) else {
             return (false, None, Some("hmac_init_error".to_string()));
         };
-        mac.update(body_b64.as_bytes());
+        mac.update(body_str.as_bytes());
         let expected_full = hex::encode(mac.finalize().into_bytes());
         let expected = &expected_full[..24];
         if !constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
@@ -37,7 +283,14 @@ pub fn verify_qr_payload(
         }
     }
 
-    let Ok(bytes) = base64url_decode(body_b64) else {
+    if is_v2 {
+        return match parse_mpmv2_body(body_str) {
+            Ok(val) => (true, Some(val), None),
+            Err(reason) => (false, None, Some(reason)),
+        };
+    }
+
+    let Ok(bytes) = base64url_decode(body_str) else {
         return (false, None, Some("invalid_payload".to_string()));
     };
     let Ok(text) = String::from_utf8(bytes) else {
@@ -302,6 +555,18 @@ pub fn detect_qr_code(gray: &GrayImage) -> Option<(String, [[f32; 2]; 4])> {
         FilterType::Triangle,
     );
     if let Some(hit) = try_decode_gray(&tl_up, 1.5, 0.0, 0.0) {
+        return Some(hit);
+    }
+    let tl45_w = ((w as f32 * 0.45) as u32).max(1).min(w);
+    let tl45_h = ((h as f32 * 0.45) as u32).max(1).min(h);
+    let tl45_sub = image::imageops::crop_imm(&smooth, 0, 0, tl45_w, tl45_h).to_image();
+    let tl45_up = image::imageops::resize(
+        &tl45_sub,
+        ((tl45_w as f32) * 2.0) as u32,
+        ((tl45_h as f32) * 2.0) as u32,
+        FilterType::Triangle,
+    );
+    if let Some(hit) = try_decode_gray(&tl45_up, 2.0, 0.0, 0.0) {
         return Some(hit);
     }
 

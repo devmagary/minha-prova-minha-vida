@@ -185,7 +185,23 @@ pub(crate) fn evaluate_all_questions(
             .filter_map(|(idx, &val)| if val >= fill_threshold { Some(idx) } else { None })
             .collect();
 
-        if above.len() >= 2 {
+        if above.is_empty() && ratios.len() >= 2 {
+            let mut best_idx = 0usize;
+            let mut best_val = f32::MIN;
+            let mut second_val = f32::MIN;
+            for (idx, &val) in ratios.iter().enumerate() {
+                if val > best_val {
+                    second_val = best_val;
+                    best_val = val;
+                    best_idx = idx;
+                } else if val > second_val {
+                    second_val = val;
+                }
+            }
+            if best_val >= 0.24 && (best_val - second_val) >= 0.14 {
+                above = vec![best_idx];
+            }
+        } else if above.len() >= 2 {
             let mut sorted = ratios.clone();
             sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
             if sorted[0] - sorted[1] >= ambiguous_margin {
