@@ -12,7 +12,7 @@ serde_json = "1"
 typst = "0.13"
 typst-pdf = "0.13"
 typst-render = "0.13"
-typst-kit = { version = "0.13", features = ["fonts", "embed-fonts"] }
+typst-kit = { version = "0.13", default-features = false, features = ["fonts", "embed-fonts"] }
 tiny-skia = "0.11"
 lopdf = "0.35"
 qrcode = "0.14"
@@ -32,6 +32,5 @@ imageproc = { version = "0.27", default-features = false }
 
 [profile.release]
 opt-level = 2
-lto = true
-codegen-units = 1
+lto = "thin"
 strip = true
