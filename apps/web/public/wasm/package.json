@@ -1,0 +1,16 @@
+{
+  "name": "omr-core-rs",
+  "type": "module",
+  "description": "Nucleo OMR compartilhado em Rust puro (compila para nativo e WebAssembly)",
+  "version": "0.1.0",
+  "files": [
+    "omr_core_rs_bg.wasm",
+    "omr_core_rs.js",
+    "omr_core_rs.d.ts"
+  ],
+  "main": "omr_core_rs.js",
+  "types": "omr_core_rs.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
