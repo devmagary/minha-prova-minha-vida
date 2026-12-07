@@ -6,6 +6,12 @@ function isPublicPath(pathname: string): boolean {
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/favicon.ico") ||
+    pathname.startsWith("/manifest.webmanifest") ||
+    pathname.startsWith("/sw.js") ||
+    pathname.startsWith("/wasm/") ||
+    pathname.startsWith("/workers/") ||
+    pathname.startsWith("/icons/") ||
+    pathname === "/icon.png" ||
     pathname.startsWith("/api/auth/") ||
     pathname.startsWith("/api/public/")
   ) {
@@ -135,5 +141,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest\\.webmanifest|sw\\.js|wasm/|workers/|icons/).*)"],
 };
