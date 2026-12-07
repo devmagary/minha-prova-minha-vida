@@ -4,6 +4,7 @@ import {
   buildQrPayloadFromKey,
   decodeAndVerifyQrPayload,
   encodeSignedQrPayload,
+  encodeSignedQrPayloadV1,
   generateExamVariation,
   hmacSha256Hex,
   type ExamQuestionForShuffle,
@@ -82,11 +83,21 @@ describe("Embaralhamento Determinístico e QR Codec Assinado", () => {
     });
 
     const encoded = encodeSignedQrPayload(payload, secret);
+    expect(encoded.startsWith("MPMV2:")).toBe(true);
     const decoded = decodeAndVerifyQrPayload(encoded, secret);
     expect(decoded.valid).toBe(true);
     if (decoded.valid) {
       expect(decoded.payload.vc).toBe("2026001.0");
       expect(decoded.payload.st?.name).toBe("João Pedro Gonçalves");
+    }
+
+    // Retrocompatibilidade total com QR MPMV1: ja impresso
+    const encodedV1 = encodeSignedQrPayloadV1(payload, secret);
+    expect(encodedV1.startsWith("MPMV1:")).toBe(true);
+    const decodedV1 = decodeAndVerifyQrPayload(encodedV1, secret);
+    expect(decodedV1.valid).toBe(true);
+    if (decodedV1.valid && decoded.valid) {
+      expect(decodedV1.payload).toEqual(decoded.payload);
     }
 
     const tampered = encoded.slice(0, -1) + (encoded.endsWith("a") ? "b" : "a");
@@ -101,5 +112,78 @@ describe("Embaralhamento Determinístico e QR Codec Assinado", () => {
     }
     const avgMs = (performance.now() - t0) / 20;
     expect(avgMs).toBeLessThan(5);
+  });
+
+  it("gera MPMV2 compacto (< 130 chars) para 40 MC e preserva roundtrip de 40 questoes mistas", () => {
+    const secret = "segredo-simulado-40q-2026";
+    const mc40AnswerKey = Array.from({ length: 40 }, (_, idx) => ({
+      order: idx + 1,
+      questionId: `q-${idx + 1}`,
+      type: "mc" as const,
+      points: 0.25,
+      correctIndex: idx % 5,
+    }));
+    const optionCounts40 = Object.fromEntries(mc40AnswerKey.map((q) => [q.order, 5]));
+    const payloadMc40 = buildQrPayloadFromKey({
+      jobCode: "SG-40MC01",
+      variationIndex: 0,
+      tfScoringMode: "proportional",
+      answerKey: mc40AnswerKey,
+      optionCountsByOrder: optionCounts40,
+    });
+    const encodedMc40 = encodeSignedQrPayload(payloadMc40, secret);
+    expect(encodedMc40.startsWith("MPMV2:")).toBe(true);
+    expect(encodedMc40.length).toBeLessThan(130);
+    const decodedMc40 = decodeAndVerifyQrPayload(encodedMc40, secret);
+    expect(decodedMc40).toEqual({ valid: true, payload: payloadMc40 });
+
+    // Prova mista de 40 questoes: 34 MC (com n variados), 4 V/F, 2 Discursivas e aluno com acentuacao e ponto/ponto-e-virgula
+    const mixedKey = Array.from({ length: 40 }, (_, idx) => {
+      const order = idx + 1;
+      if (order >= 35 && order <= 38) {
+        return {
+          order,
+          questionId: `m-${order}`,
+          type: "tf" as const,
+          points: 0.5,
+          tfKey: [order % 2 === 0, true, order % 3 === 0],
+        };
+      }
+      if (order >= 39) {
+        return {
+          order,
+          questionId: `m-${order}`,
+          type: "open" as const,
+          points: 1.5,
+        };
+      }
+      return {
+        order,
+        questionId: `m-${order}`,
+        type: "mc" as const,
+        points: order === 1 ? 0.5 : 0.25,
+        correctIndex: order % (order % 7 === 0 ? 4 : 5),
+      };
+    });
+    const mixedCounts = Object.fromEntries(
+      mixedKey.map((q) => [q.order, q.type === "tf" ? 3 : q.type === "open" ? 0 : q.order % 7 === 0 ? 4 : 5]),
+    );
+    const payloadMixed = buildQrPayloadFromKey({
+      jobCode: "EX-40MIX.1",
+      variationIndex: 7,
+      tfScoringMode: "all_or_nothing",
+      answerKey: mixedKey,
+      optionCountsByOrder: mixedCounts,
+      student: {
+        id: "st;01|a.b",
+        code: "2026.999;A",
+        name: "Ana Júlia Guimarães da Conceição",
+      },
+    });
+    const encodedMixed = encodeSignedQrPayload(payloadMixed, secret);
+    expect(encodedMixed.startsWith("MPMV2:")).toBe(true);
+    expect(encodedMixed.length).toBeLessThan(300);
+    const decodedMixed = decodeAndVerifyQrPayload(encodedMixed, secret);
+    expect(decodedMixed).toEqual({ valid: true, payload: payloadMixed });
   });
 });

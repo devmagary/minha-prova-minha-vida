@@ -268,24 +268,264 @@ export function buildQrPayloadFromKey(params: {
   };
 }
 
-const QR_PREFIX = "MPMV1:";
+const QR_PREFIX_V1 = "MPMV1:";
+const QR_PREFIX_V2 = "MPMV2:";
 
-export function encodeSignedQrPayload(payload: QrExamPayload, secret: string): string {
+function encodeMetaField(value: string): string {
+  return encodeURIComponent(value).replace(/\./g, "%2E");
+}
+
+function decodeMetaField(value: string): string {
+  return decodeURIComponent(value);
+}
+
+function mostFrequentInt(values: number[], fallback: number): number {
+  if (values.length === 0) return fallback;
+  const counts = new Map<number, number>();
+  let bestVal = values[0]!;
+  let bestCount = 0;
+  for (const v of values) {
+    const next = (counts.get(v) ?? 0) + 1;
+    counts.set(v, next);
+    if (next > bestCount) {
+      bestCount = next;
+      bestVal = v;
+    }
+  }
+  return bestVal;
+}
+
+function encodeMpmv2Body(validated: QrExamPayload): string {
+  const mcCounts = validated.q.filter((q) => q.t === "mc").map((q) => q.n);
+  const dn = mostFrequentInt(mcCounts, 5);
+  const dp = mostFrequentInt(
+    validated.q.map((q) => q.pc),
+    100,
+  );
+  const vcPart = validated.vc === `${validated.jc}.${validated.vi}` ? "" : encodeMetaField(validated.vc);
+  const metaParts = [
+    encodeMetaField(validated.jc),
+    String(validated.vi),
+    vcPart,
+    validated.tfm,
+    String(dn),
+    String(dp),
+  ];
+  if (validated.st) {
+    metaParts.push(
+      encodeMetaField(validated.st.id),
+      encodeMetaField(validated.st.code),
+      encodeMetaField(validated.st.name),
+    );
+  }
+
+  let nextOrder = 1;
+  let qStream = "";
+  for (const item of validated.q) {
+    const orderMatches = item.o === nextOrder;
+    const oSuffix = orderMatches ? "" : `:${item.o}`;
+
+    if (
+      orderMatches &&
+      item.t === "mc" &&
+      item.n === dn &&
+      item.pc === dp &&
+      (item.k === null || (typeof item.k === "number" && Number.isInteger(item.k) && item.k >= 0 && item.k <= 7))
+    ) {
+      qStream += item.k === null ? "_" : String(item.k);
+      nextOrder += 1;
+      continue;
+    }
+
+    if (item.t === "mc") {
+      const nPart = item.n === dn ? "" : String(item.n);
+      const pcPart = item.pc === dp ? "" : String(item.pc);
+      const kPart = item.k === null || Array.isArray(item.k) ? "" : String(item.k);
+      qStream += `(m:${nPart}:${pcPart}:${kPart}${oSuffix})`;
+    } else if (item.t === "tf") {
+      const bitsArr = Array.isArray(item.k) ? item.k : Array.from({ length: item.n }, () => 0);
+      const bits = bitsArr.map((b) => (b === 1 ? "1" : "0")).join("");
+      const pcPart = item.pc === dp ? "" : String(item.pc);
+      if (bits.length === item.n) {
+        if (pcPart === "" && oSuffix === "") {
+          qStream += `(t:${bits})`;
+        } else {
+          qStream += `(t:${bits}:${pcPart}${oSuffix})`;
+        }
+      } else {
+        // Fallback raro caso n != bits.length: guarda n explicito como 4o campo apos order
+        qStream += `(t:${bits}:${pcPart}:${item.o}:${item.n})`;
+      }
+    } else {
+      const pcPart = item.pc === dp ? "" : String(item.pc);
+      if (pcPart === "" && oSuffix === "") {
+        qStream += "(d)";
+      } else {
+        qStream += `(d:${pcPart}${oSuffix})`;
+      }
+    }
+    nextOrder = item.o + 1;
+  }
+
+  return `${metaParts.join(";")}|${qStream}`;
+}
+
+function decodeMpmv2Body(body: string): QrExamPayload | null {
+  const pipeIdx = body.indexOf("|");
+  if (pipeIdx <= 0) return null;
+  const metaStr = body.slice(0, pipeIdx);
+  const qStream = body.slice(pipeIdx + 1);
+  const metaParts = metaStr.split(";");
+  if (metaParts.length !== 6 && metaParts.length !== 9) return null;
+
+  const jc = decodeMetaField(metaParts[0]!);
+  const vi = Number(metaParts[1]!);
+  if (!Number.isInteger(vi) || vi < 0) return null;
+  const vcRaw = metaParts[2]!;
+  const vc = vcRaw === "" ? `${jc}.${vi}` : decodeMetaField(vcRaw);
+  const tfm = metaParts[3]!;
+  if (tfm !== "p" && tfm !== "a") return null;
+  const dn = Number(metaParts[4]!);
+  const dp = Number(metaParts[5]!);
+  if (!Number.isInteger(dn) || dn < 0 || !Number.isInteger(dp) || dp < 0) return null;
+
+  const st =
+    metaParts.length === 9
+      ? {
+          id: decodeMetaField(metaParts[6]!),
+          code: decodeMetaField(metaParts[7]!),
+          name: decodeMetaField(metaParts[8]!),
+        }
+      : undefined;
+
+  const q: QrExamPayload["q"] = [];
+  let nextOrder = 1;
+  let i = 0;
+  while (i < qStream.length) {
+    const ch = qStream[i]!;
+    if (ch >= "0" && ch <= "7") {
+      q.push({ o: nextOrder, t: "mc", pc: dp, k: Number(ch), n: dn });
+      nextOrder += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "_") {
+      q.push({ o: nextOrder, t: "mc", pc: dp, k: null, n: dn });
+      nextOrder += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      const closeIdx = qStream.indexOf(")", i + 1);
+      if (closeIdx < 0) return null;
+      const inner = qStream.slice(i + 1, closeIdx);
+      i = closeIdx + 1;
+
+      if (inner === "d") {
+        q.push({ o: nextOrder, t: "open", pc: dp, k: null, n: 0 });
+        nextOrder += 1;
+        continue;
+      }
+      if (inner.startsWith("d:")) {
+        const parts = inner.slice(2).split(":");
+        if (parts.length < 1 || parts.length > 2) return null;
+        const pc = parts[0] ? Number(parts[0]) : dp;
+        const o = parts[1] ? Number(parts[1]) : nextOrder;
+        if (!Number.isInteger(pc) || pc < 0 || !Number.isInteger(o) || o <= 0) return null;
+        q.push({ o, t: "open", pc, k: null, n: 0 });
+        nextOrder = o + 1;
+        continue;
+      }
+      if (inner.startsWith("m:")) {
+        const parts = inner.slice(2).split(":");
+        if (parts.length < 3 || parts.length > 4) return null;
+        const n = parts[0] ? Number(parts[0]) : dn;
+        const pc = parts[1] ? Number(parts[1]) : dp;
+        const k = parts[2] ? Number(parts[2]) : null;
+        const o = parts[3] ? Number(parts[3]) : nextOrder;
+        if (
+          !Number.isInteger(n) ||
+          n < 0 ||
+          !Number.isInteger(pc) ||
+          pc < 0 ||
+          !Number.isInteger(o) ||
+          o <= 0 ||
+          (k !== null && (!Number.isInteger(k) || k < 0))
+        ) {
+          return null;
+        }
+        q.push({ o, t: "mc", pc, k, n });
+        nextOrder = o + 1;
+        continue;
+      }
+      if (inner.startsWith("t:")) {
+        const parts = inner.slice(2).split(":");
+        if (parts.length < 1 || parts.length > 4) return null;
+        const bits = parts[0] ?? "";
+        const kArr: Array<0 | 1> = [];
+        for (const b of bits) {
+          if (b === "1") kArr.push(1);
+          else if (b === "0") kArr.push(0);
+          else return null;
+        }
+        const pc = parts[1] ? Number(parts[1]) : dp;
+        const o = parts[2] ? Number(parts[2]) : nextOrder;
+        const explicitN = parts[3] ? Number(parts[3]) : kArr.length;
+        if (
+          !Number.isInteger(pc) ||
+          pc < 0 ||
+          !Number.isInteger(o) ||
+          o <= 0 ||
+          !Number.isInteger(explicitN) ||
+          explicitN < 0
+        ) {
+          return null;
+        }
+        q.push({ o, t: "tf", pc, k: kArr, n: explicitN });
+        nextOrder = o + 1;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  return {
+    v: 1,
+    jc,
+    vi,
+    vc,
+    ...(st ? { st } : {}),
+    tfm,
+    q,
+  };
+}
+
+export function encodeSignedQrPayloadV1(payload: QrExamPayload, secret: string): string {
   const validated = QrExamPayloadSchema.parse(payload);
   const json = JSON.stringify(validated);
   const body = base64UrlEncode(utf8ToBytes(json));
   const sig = hmacSha256Hex(secret, body).slice(0, 24);
-  return `${QR_PREFIX}${body}.${sig}`;
+  return `${QR_PREFIX_V1}${body}.${sig}`;
+}
+
+export function encodeSignedQrPayload(payload: QrExamPayload, secret: string): string {
+  const validated = QrExamPayloadSchema.parse(payload);
+  const body = encodeMpmv2Body(validated);
+  const sig = hmacSha256Hex(secret, body).slice(0, 24);
+  return `${QR_PREFIX_V2}${body}.${sig}`;
 }
 
 export function decodeAndVerifyQrPayload(
   raw: string,
   secret: string,
 ): { valid: true; payload: QrExamPayload } | { valid: false; reason: string } {
-  if (!raw.startsWith(QR_PREFIX)) {
+  const isV2 = raw.startsWith(QR_PREFIX_V2);
+  const isV1 = raw.startsWith(QR_PREFIX_V1);
+  if (!isV1 && !isV2) {
     return { valid: false, reason: "invalid_prefix" };
   }
-  const rest = raw.slice(QR_PREFIX.length);
+  const rest = raw.slice(isV2 ? QR_PREFIX_V2.length : QR_PREFIX_V1.length);
   const dotIdx = rest.lastIndexOf(".");
   if (dotIdx <= 0) {
     return { valid: false, reason: "malformed_token" };
@@ -296,6 +536,22 @@ export function decodeAndVerifyQrPayload(
 
   if (!constantTimeEquals(sig, expectedSig)) {
     return { valid: false, reason: "invalid_signature" };
+  }
+
+  if (isV2) {
+    try {
+      const candidate = decodeMpmv2Body(body);
+      if (!candidate) {
+        return { valid: false, reason: "invalid_payload" };
+      }
+      const parsed = QrExamPayloadSchema.safeParse(candidate);
+      if (!parsed.success) {
+        return { valid: false, reason: "invalid_schema" };
+      }
+      return { valid: true, payload: parsed.data };
+    } catch {
+      return { valid: false, reason: "invalid_payload" };
+    }
   }
 
   const decodedBytes = base64UrlDecode(body);
