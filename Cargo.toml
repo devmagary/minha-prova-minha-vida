@@ -3,7 +3,7 @@ members = ["packages/omr-core-rs"]
 resolver = "2"
 
 [profile.release]
-opt-level = "s"
+opt-level = 2
 lto = true
 codegen-units = 1
 strip = true

@@ -156,9 +156,37 @@ struct CompStats {
     sum_gray: f64,
 }
 
+pub fn detect_fiducial_quad(
+    gray: &GrayImage,
+    spec: &OmrLayoutSpec,
+    qr_quad: Option<&[[f32; 2]; 4]>,
+) -> Option<[[f32; 2]; 4]> {
+    let adaptive = adaptive_threshold_inv(gray, 17, 9.0);
+    let mut candidates = collect_square_candidates_from_binary(gray, &adaptive, qr_quad, Vec::new());
+    if let Some(quad) = select_fiducial_quad(&candidates, spec, qr_quad) {
+        return Some(quad);
+    }
+
+    let otsu = binary_otsu_inv(gray);
+    candidates = collect_square_candidates_from_binary(gray, &otsu, qr_quad, candidates);
+    select_fiducial_quad(&candidates, spec, qr_quad)
+}
+
 pub fn collect_square_candidates(
     gray: &GrayImage,
     qr_quad: Option<&[[f32; 2]; 4]>,
+) -> Vec<SquareCandidate> {
+    let adaptive = adaptive_threshold_inv(gray, 17, 9.0);
+    let cands = collect_square_candidates_from_binary(gray, &adaptive, qr_quad, Vec::new());
+    let otsu = binary_otsu_inv(gray);
+    collect_square_candidates_from_binary(gray, &otsu, qr_quad, cands)
+}
+
+fn collect_square_candidates_from_binary(
+    gray: &GrayImage,
+    binary: &GrayImage,
+    qr_quad: Option<&[[f32; 2]; 4]>,
+    mut candidates: Vec<SquareCandidate>,
 ) -> Vec<SquareCandidate> {
     let (w, h) = gray.dimensions();
     let min_dim = w.min(h) as f32;
@@ -173,13 +201,9 @@ pub fn collect_square_candidates(
         est_fid_side * est_fid_side
     });
 
-    let adaptive = adaptive_threshold_inv(gray, 17, 9.0);
-    let otsu = binary_otsu_inv(gray);
     let gray_raw = gray.as_raw();
 
-    let mut candidates: Vec<SquareCandidate> = Vec::new();
-
-    for binary in [&adaptive, &otsu] {
+    for binary in [binary] {
         let labeled = connected_components(binary, Connectivity::Eight, Luma([0u8]));
         let lbl_raw = labeled.as_raw();
         let max_lbl = *lbl_raw.iter().max().unwrap_or(&0) as usize;

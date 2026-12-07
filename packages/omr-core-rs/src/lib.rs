@@ -12,7 +12,7 @@ use image::{DynamicImage, GrayImage};
 
 use annotate::render_annotated_jpeg_base64;
 use bubbles::{evaluate_all_questions, ink_sensitive_gray};
-use fiducials::{collect_square_candidates, select_fiducial_quad, warp_perspective_rgb};
+use fiducials::{detect_fiducial_quad, warp_perspective_rgb};
 use geometry::{compute_omr_layout, ObjectiveQuestionSpec, PX_PER_MM};
 use models::{parse_qr_questions_and_meta, OmrGradeOptions, OmrGradeResponse, QuickDetectResult};
 use qr::{detect_qr_code, verify_qr_payload};
@@ -75,8 +75,7 @@ pub fn grade_image(image_bytes: &[u8], options: &OmrGradeOptions) -> OmrGradeRes
         .collect();
     let spec = compute_omr_layout(&objective_qs);
 
-    let candidates = collect_square_candidates(&gray, Some(&qr_quad));
-    let Some(fid_quad) = select_fiducial_quad(&candidates, &spec, Some(&qr_quad)) else {
+    let Some(fid_quad) = detect_fiducial_quad(&gray, &spec, Some(&qr_quad)) else {
         let mut resp = OmrGradeResponse::failure(
             Some(qr_raw),
             true,
@@ -181,8 +180,7 @@ pub fn detect_qr_and_fiducials(image_bytes: &[u8], secret: Option<&str>) -> Quic
         })
         .collect();
     let spec = compute_omr_layout(&objective_qs);
-    let candidates = collect_square_candidates(&gray, Some(&qr_quad));
-    let fid_quad = select_fiducial_quad(&candidates, &spec, Some(&qr_quad));
+    let fid_quad = detect_fiducial_quad(&gray, &spec, Some(&qr_quad));
     let fiducials_found = fid_quad.is_some();
 
     QuickDetectResult {
