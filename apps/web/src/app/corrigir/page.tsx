@@ -697,7 +697,7 @@ export default function CorrigirMobilePage() {
                 )}
 
                 <p className="text-[11px] text-slate-500 text-center">
-                  O cálculo é feito no próprio aparelho via WebAssembly em milissegundos, sem gastar dados.
+                  A leitura da folha acontece direto no seu aparelho, sem gastar internet.
                 </p>
               </div>
             ) : (
@@ -705,7 +705,7 @@ export default function CorrigirMobilePage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                      Folha Corrigida ({gradedResult.elapsedMs} ms)
+                      Folha Corrigida
                     </div>
                     <h3 className="text-lg font-bold text-slate-900">
                       {gradedResult.omr.variationCode}

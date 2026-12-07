@@ -282,29 +282,35 @@ export default function TurmasPage() {
             className="bg-white rounded-xl border border-slate-200 p-4 space-y-3"
           >
             <h3 className="text-sm font-bold text-slate-800">Nova Turma</h3>
-            <input
-              type="text"
-              required
-              value={newClassName}
-              onChange={(e) => setNewClassName(e.target.value)}
-              placeholder="Ex: 2º Ano B — Manhã"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-            <div className="flex gap-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Nome da turma</label>
               <input
                 type="text"
-                value={newClassPeriod}
-                onChange={(e) => setNewClassPeriod(e.target.value)}
-                placeholder="Período (2026.1)"
-                className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                required
+                value={newClassName}
+                onChange={(e) => setNewClassName(e.target.value)}
+                placeholder="Ex: 2º Ano B — Manhã"
+                className="w-full min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm"
               />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-lg text-sm font-semibold"
-              >
-                <Plus className="w-4 h-4" />
-                Criar
-              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Ano / Período</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newClassPeriod}
+                  onChange={(e) => setNewClassPeriod(e.target.value)}
+                  placeholder="Ex: 2026.1"
+                  className="flex-1 min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  Criar
+                </button>
+              </div>
             </div>
           </form>
 
@@ -355,7 +361,7 @@ export default function TurmasPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedClassId(c.id)}
-                      className="flex-1 text-left"
+                      className="flex-1 min-h-[44px] py-1 text-left"
                     >
                       <div className="font-semibold text-sm text-slate-900">{c.name}</div>
                       <div className="text-xs text-slate-500">{c.period || "Sem período"}</div>
@@ -640,18 +646,18 @@ export default function TurmasPage() {
                               <button
                                 type="button"
                                 onClick={() => void handleSaveStudentEdit()}
-                                className="p-1 rounded bg-emerald-600 text-white"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-emerald-600 text-white"
                                 title="Salvar"
                               >
-                                <Check className="w-3.5 h-3.5" />
+                                <Check className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingStudentId(null)}
-                                className="p-1 rounded bg-slate-200 text-slate-700"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-slate-200 text-slate-700"
                                 title="Cancelar"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <X className="w-4 h-4" />
                               </button>
                             </td>
                           </>
@@ -671,18 +677,18 @@ export default function TurmasPage() {
                                   setEditStName(s.fullName);
                                   setEditStPin(s.lookupPin || "");
                                 }}
-                                className="p-1 text-slate-500 hover:text-indigo-600"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-indigo-600"
                                 title="Editar aluno/PIN"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                <Edit3 className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteStudent(s.id, s.fullName)}
-                                className="p-1 text-slate-400 hover:text-red-600"
+                                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
                                 title="Remover/Arquivar aluno"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </td>
                           </>

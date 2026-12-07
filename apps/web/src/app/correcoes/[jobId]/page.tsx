@@ -118,6 +118,8 @@ export default function JobDetailPage() {
 
     let okCount = 0;
     let reviewCount = 0;
+    const uniqueVariations = new Set<string>();
+    const uniqueReviewVariations = new Set<string>();
     const errors: string[] = [];
 
     try {
@@ -159,15 +161,26 @@ export default function JobDetailPage() {
           continue;
         }
         okCount += 1;
-        if (omr.needsReview) reviewCount += 1;
+        uniqueVariations.add(omr.variationCode);
+        if (omr.needsReview) {
+          reviewCount += 1;
+          uniqueReviewVariations.add(omr.variationCode);
+        }
       }
 
       setBatchProgress({ done: files.length, total: files.length });
-      setBatchReviewCount(reviewCount);
-      const parts = [
-        `${okCount} ${okCount === 1 ? "folha processada" : "folhas processadas"} localmente no navegador.`,
-      ];
-      if (reviewCount > 0) parts.push(`${reviewCount} marcações precisam conferência.`);
+      setBatchReviewCount(uniqueReviewVariations.size || reviewCount);
+      const uniqueCount = uniqueVariations.size;
+      const summaryLine =
+        uniqueCount > 0 && uniqueCount < okCount
+          ? `${okCount} fotos lidas neste lote (${uniqueCount} ${uniqueCount === 1 ? "folha única atualizada" : "folhas únicas atualizadas"} — fotos repetidas da mesma prova substituem a leitura anterior).`
+          : `${okCount} ${okCount === 1 ? "folha processada" : "folhas processadas"} direto no navegador.`;
+      const parts = [summaryLine];
+      if (uniqueReviewVariations.size > 0) {
+        parts.push(
+          `${uniqueReviewVariations.size} ${uniqueReviewVariations.size === 1 ? "folha precisa" : "folhas precisam"} conferência.`,
+        );
+      }
       if (errors.length > 0) parts.push(`Falhas (${errors.length}): ${errors.slice(0, 3).join(" | ")}`);
       setMessage(parts.join(" "));
       await loadDetails();
@@ -307,7 +320,7 @@ export default function JobDetailPage() {
               Correção em Lote no Navegador (1 ou até 50 fotos)
             </h3>
             <p className="text-xs text-slate-500">
-              Arraste fotos da turma aqui ou selecione do computador. O processamento roda localmente via WebAssembly sem demora do servidor.
+              Arraste fotos da turma aqui ou selecione do computador. A leitura acontece direto no seu navegador, sem depender da velocidade da internet.
             </p>
           </div>
 
@@ -357,7 +370,7 @@ export default function JobDetailPage() {
                 setReviewFilter("pending_review");
                 document.getElementById("submissions-list")?.scrollIntoView({ behavior: "smooth" });
               }}
-              className="min-h-[36px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0"
+              className="min-h-[44px] px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0"
             >
               Ver folhas para conferir ({pendingReviewSubmissions.length})
             </button>
@@ -564,7 +577,7 @@ export default function JobDetailPage() {
                       <button
                         type="button"
                         onClick={() => setAuditImage(sub.scanImageBase64)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-medium"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         Ver Recorte

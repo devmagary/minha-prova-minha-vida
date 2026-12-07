@@ -611,7 +611,7 @@ export default function ExamBuilderPage() {
               <button
                 type="button"
                 onClick={() => setActiveStep(2)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
               >
                 Avançar para Notas & Cadeado
                 <ArrowRight className="w-4 h-4" />
