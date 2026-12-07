@@ -1,5 +1,6 @@
 [workspace]
 members = ["packages/omr-core-rs"]
+exclude = ["services/exam-engine-rs"]
 resolver = "2"
 
 [profile.release]
