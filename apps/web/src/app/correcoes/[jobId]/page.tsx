@@ -1,10 +1,18 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Download, Eye, ShieldCheck, Upload, X } from "lucide-react";
+import { Camera, Download, Eye, ShieldCheck, Upload, X } from "lucide-react";
 import type { ReleaseLevel } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
+import { getSessionMeta, saveJobPack } from "@/lib/offlineDb";
+import {
+  fileOrBlobToBytes,
+  gradeImageLocal,
+  prefetchOfflineSessionAndJobs,
+  warmupOmrWorker,
+} from "@/lib/omrWasmClient";
 import type { GradingSubmissionDTO, PrintJobDTO, PrintVariationDTO, StudentDTO } from "@/lib/types";
 
 export default function JobDetailPage() {
@@ -16,6 +24,8 @@ export default function JobDetailPage() {
   const [releaseLevel, setReleaseLevel] = useState<ReleaseLevel>("private");
   const [releaseAt, setReleaseAt] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [message, setMessage] = useState("");
   const [auditImage, setAuditImage] = useState<string | null>(null);
 
@@ -34,10 +44,46 @@ export default function JobDetailPage() {
     setStudents(data.students);
     setReleaseLevel(data.job.releaseLevel);
     setReleaseAt(data.job.releaseAt ? data.job.releaseAt.slice(0, 16) : "");
+
+    // Mantem pacote local em dia para leitura WASM no navegador
+    void saveJobPack({
+      jobId: data.job.id,
+      publicJobCode: data.job.publicJobCode,
+      title: data.job.title,
+      tfScoringMode: data.job.tfScoringMode,
+      isAnswerSheetOnly: data.job.isAnswerSheetOnly,
+      totalVariations: data.job.totalVariations,
+      students: data.students
+        .filter((s) => !s.archived)
+        .map((s) => ({
+          id: s.id,
+          classId: s.classId,
+          enrollmentCode: s.enrollmentCode,
+          fullName: s.fullName,
+        })),
+      variations: data.variations.map((v) => {
+        const maxScore = Number(v.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2));
+        const maxObj = Number(
+          v.answerKey.filter((q) => q.type !== "open").reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
+        );
+        return {
+          id: v.id,
+          variationCode: v.variationCode,
+          variationIndex: v.variationIndex,
+          variationPin: v.variationPin ?? null,
+          studentId: v.studentId,
+          maxScore: maxScore > 0 ? maxScore : 10,
+          maxObjectiveScore: maxObj > 0 ? maxObj : maxScore > 0 ? maxScore : 10,
+          hasDiscursive: v.answerKey.some((q) => q.type === "open"),
+        };
+      }),
+      cachedAt: new Date().toISOString(),
+    });
   }
 
   useEffect(() => {
     void loadDetails();
+    void warmupOmrWorker().catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.jobId]);
 
@@ -54,31 +100,85 @@ export default function JobDetailPage() {
     }
   }
 
-  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function processBatchFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList).filter((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(f.name));
+    if (files.length === 0 || !job) return;
+
     setUploading(true);
+    setBatchProgress({ done: 0, total: files.length });
     setMessage("");
+
+    let meta = await getSessionMeta();
+    if (!meta?.qrVerificationKey) {
+      await prefetchOfflineSessionAndJobs(4).catch(() => undefined);
+      meta = await getSessionMeta();
+    }
+
+    let okCount = 0;
+    let reviewCount = 0;
+    const errors: string[] = [];
+
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch(`/api/jobs/${params.jobId}/grade-upload`, {
-        method: "POST",
-        body: form,
-      });
-      const data = (await res.json()) as { error?: string; submission?: GradingSubmissionDTO };
-      if (!res.ok) {
-        setMessage(data.error || "Não foi possível ler o cartão-resposta. Tente tirar uma foto mais nítida.");
-        return;
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx]!;
+        setBatchProgress({ done: idx, total: files.length });
+
+        const bytes = await fileOrBlobToBytes(file);
+        const omr = await gradeImageLocal(bytes, {
+          qrHmacSecret: meta?.qrVerificationKey || null,
+          tfScoringMode: job.tfScoringMode,
+        });
+
+        if (!omr.success || !omr.variationCode) {
+          errors.push(`${file.name}: ${omr.warnings[0] || "QR/fiduciais não lidos"}`);
+          continue;
+        }
+
+        const res = await fetch(`/api/jobs/${params.jobId}/grade-offline`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clientSubmissionId: `pc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            variationCode: omr.variationCode,
+            qrRaw: omr.qrRaw,
+            studentId: omr.student?.id || null,
+            studentName: omr.student?.name || null,
+            enrollmentCode: omr.student?.code || null,
+            objectiveScore: omr.objectiveScore,
+            discursiveScore: 0,
+            needsReview: omr.needsReview,
+            detectedAnswers: omr.questions,
+            annotatedImageBase64: omr.annotatedImageBase64,
+          }),
+        });
+        const data = (await res.json()) as { error?: string; submission?: GradingSubmissionDTO };
+        if (!res.ok) {
+          errors.push(`${file.name}: ${data.error || "Falha ao salvar"}`);
+          continue;
+        }
+        okCount += 1;
+        if (omr.needsReview) reviewCount += 1;
       }
-      setMessage(
-        `Cartão ${data.submission?.variationCode} corrigido: ${data.submission?.objectiveScore.toFixed(2)} pts objetivos.`,
-      );
+
+      setBatchProgress({ done: files.length, total: files.length });
+      const parts = [
+        `${okCount} ${okCount === 1 ? "folha corrigida" : "folhas corrigidas"} localmente no navegador.`,
+      ];
+      if (reviewCount > 0) parts.push(`${reviewCount} precisam conferência.`);
+      if (errors.length > 0) parts.push(`Falhas (${errors.length}): ${errors.slice(0, 3).join(" | ")}`);
+      setMessage(parts.join(" "));
       await loadDetails();
     } finally {
       setUploading(false);
-      e.target.value = "";
+      setBatchProgress(null);
     }
+  }
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!e.target.files || e.target.files.length === 0) return;
+    const files = Array.from(e.target.files);
+    e.target.value = "";
+    await processBatchFiles(files);
   }
 
   async function handleBindStudent(submissionId: string, studentId: string) {
@@ -112,26 +212,33 @@ export default function JobDetailPage() {
       title={`${job.publicJobCode} — ${job.title}`}
       subtitle={`${variations.length} ${variations.length === 1 ? "modelo emitido" : "modelos emitidos"} · ${submissions.length} ${submissions.length === 1 ? "corrigida" : "corrigidas"}`}
       actions={
-        <>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/corrigir"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+          >
+            <Camera className="w-4 h-4" />
+            Câmera
+          </Link>
           <a
             href={`/api/jobs/${job.id}/export?format=csv`}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100"
           >
             <Download className="w-4 h-4" />
-            Planilha CSV
+            CSV
           </a>
           <a
             href={`/api/jobs/${job.id}/export?format=xlsx`}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
           >
             <Download className="w-4 h-4" />
-            Planilha Excel
+            Excel
           </a>
-        </>
+        </div>
       }
     >
       <div className="grid lg:grid-cols-2 gap-5 mb-6">
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
             <ShieldCheck className="w-4 h-4 text-indigo-600" />
             Controle de Liberação no Portal do Aluno
@@ -142,7 +249,7 @@ export default function JobDetailPage() {
               <select
                 value={releaseLevel}
                 onChange={(e) => setReleaseLevel(e.target.value as ReleaseLevel)}
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white"
+                className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white"
               >
                 <option value="private">1. Privado (Bloqueado)</option>
                 <option value="score_only">2. Só Nota (Exige Matrícula/PIN)</option>
@@ -158,32 +265,71 @@ export default function JobDetailPage() {
                 type="datetime-local"
                 value={releaseAt}
                 onChange={(e) => setReleaseAt(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
               />
             </div>
           </div>
           <button
             type="button"
             onClick={() => void handleSaveRelease()}
-            className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+            className="min-h-[44px] px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
           >
             Salvar Política de Liberação
           </button>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between">
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            if (e.dataTransfer.files?.length) {
+              void processBatchFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`bg-white rounded-xl border-2 border-dashed p-4 sm:p-5 flex flex-col justify-between transition-colors ${
+            dragActive ? "border-indigo-500 bg-indigo-50/40" : "border-slate-300"
+          }`}
+        >
           <div>
-            <h3 className="text-sm font-bold text-slate-800 mb-1">Enviar Foto do Cartão-Resposta</h3>
+            <h3 className="text-sm font-bold text-slate-800 mb-1">
+              Correção em Lote no Navegador (1 ou até 50 fotos)
+            </h3>
             <p className="text-xs text-slate-500">
-              Lê automaticamente o código da folha e corrige as marcações do cartão-resposta.
+              Arraste fotos da turma aqui ou selecione do computador. O processamento roda localmente via WebAssembly sem demora do servidor.
             </p>
           </div>
-          <div className="mt-4">
-            <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+
+          {batchProgress ? (
+            <div className="my-3 space-y-1.5">
+              <div className="flex justify-between text-xs font-semibold text-indigo-700">
+                <span>Processando folhas localmente...</span>
+                <span>
+                  {batchProgress.done} / {batchProgress.total}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 transition-all"
+                  style={{
+                    width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
               <Upload className="w-4 h-4" />
-              {uploading ? "Corrigindo cartão-resposta..." : "Enviar Foto do Cartão-Resposta"}
+              {uploading ? "Corrigindo lote..." : "Selecionar Fotos (Lote)"}
               <input
                 type="file"
+                multiple
                 accept="image/png,image/jpeg,image/webp"
                 onChange={handlePhotoUpload}
                 disabled={uploading}
@@ -219,7 +365,76 @@ export default function JobDetailPage() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      {/* Cards empilhados para mobile (< md) */}
+      <div className="md:hidden space-y-3">
+        {submissions.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500">
+            Nenhuma folha corrigida ainda. Selecione fotos acima ou abra a câmera em Corrigir.
+          </div>
+        ) : (
+          submissions.map((sub) => (
+            <div key={sub.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-bold text-slate-900">{sub.variationCode}</span>
+                <span className="font-mono text-sm font-bold text-indigo-700">
+                  {sub.finalScore.toFixed(2)} / {sub.maxScore.toFixed(2)}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Aluno Vinculado</label>
+                <select
+                  value={sub.studentId || ""}
+                  onChange={(e) => void handleBindStudent(sub.id, e.target.value)}
+                  className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                >
+                  <option value="">Sem vínculo (Avulsa)</option>
+                  {students.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.enrollmentCode} — {st.fullName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <div className="text-[11px] text-slate-500">Objetiva</div>
+                  <div className="font-mono text-sm font-semibold">{sub.objectiveScore.toFixed(2)}</div>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-500 mb-1">Discursiva</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    key={`m-${sub.id}-${sub.discursiveScore}`}
+                    defaultValue={sub.discursiveScore.toFixed(2)}
+                    onBlur={(e) => {
+                      const parsed = Number(e.target.value.replace(",", "."));
+                      if (!Number.isNaN(parsed)) void handleDiscursiveChange(sub.id, Math.max(0, parsed));
+                    }}
+                    className="w-full min-h-[44px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-right"
+                  />
+                </div>
+              </div>
+
+              {sub.scanImageBase64 ? (
+                <button
+                  type="button"
+                  onClick={() => setAuditImage(sub.scanImageBase64)}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold"
+                >
+                  <Eye className="w-4 h-4" />
+                  Ver Recorte da Folha
+                </button>
+              ) : null}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Tabela desktop (>= md) */}
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
             <tr>
@@ -235,7 +450,7 @@ export default function JobDetailPage() {
             {submissions.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                  Nenhuma folha corrigida ainda. Envie uma foto acima ou use o aplicativo no celular.
+                  Nenhuma folha corrigida ainda. Selecione fotos acima ou use a câmera em Corrigir.
                 </td>
               </tr>
             ) : (
@@ -301,7 +516,11 @@ export default function JobDetailPage() {
           <div className="bg-white rounded-2xl p-4 max-w-2xl w-full space-y-3">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold">Conferência das Marcações</h4>
-              <button type="button" onClick={() => setAuditImage(null)} className="p-1 rounded hover:bg-slate-100">
+              <button
+                type="button"
+                onClick={() => setAuditImage(null)}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-slate-100"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
