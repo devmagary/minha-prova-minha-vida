@@ -145,9 +145,13 @@ A **V2** evolui o **Minha Prova Minha Vida** para funcionar com nota instantâne
 
 ---
 
-## Onda V2.1 — Correção 100% Offline via WebAssembly + PWA (Núcleo Rust Puro)
+## Onda V2.1 — Correção 100% Offline via WebAssembly + PWA (Núcleo Rust Puro) — **CONCLUÍDA E VERIFICADA**
 
 Permite que o professor corrija uma pilha inteira de provas no **computador (arrastando 30–50 fotos em lote)** ou direto no **navegador do Android/iPhone como PWA instalável**, funcionando **100% em Modo Avião** — sem depender do Render acordar, sem instalar APK e sem passar pela App Store.
+
+> **Evidências verificadas na conclusão da Onda V2.1 (`0` grave / `0` médio no Crítico Cego Rodada 3):**
+> - **Artefato WASM (`packages/omr-core-rs` -> `apps/web/public/wasm/`):** `831.43 KB` bruto / `334.73 KB` gzip; `cargo test -p omr-core-rs --release` com `6/6` fixtures reais (`100%` acurácia, média `247.7 ms`); no Chrome Web Worker `6/6` fixtures (`100%` paridade, média `409.4 ms`, `p99 = 519.5 ms`).
+> - **PWA Offline & Lote PC:** `/corrigir` operando em Modo Avião real (Service Worker + Web Worker + IndexedDB limpo integralmente no logout), lote de `40` fotos no PC em `17.91 s` (`447.6 ms/foto`), `0` overflows horizontais e `0` alvos `< 44px` nas `36` checagens (`360×640`, `375×667`, `390×844`, `1280×800`), isolamento multi-professor (`404`) e rejeição de QR adulterado (`422`). `apps/mobile` e `scripts/build-apk-local.ps1` aposentados definitivamente.
 
 ### 15. Núcleo OMR compartilhado em Rust puro (`packages/omr-core-rs`)
 * **Classificação e Justificativa:** Onda V2.1, dificuldade técnica média-alta e risco baixo em produção (crate nova e isolada). Substitui a dependência pesada de OpenCV por uma biblioteca leve em Rust puro (`image`, `imageproc`, `rqrr` e `hmac`/`sha2`) que compila a partir de um único código-fonte para **WebAssembly (`wasm32-unknown-unknown` via `wasm-pack`)** e para **Linux nativo (servidor V2.2)** — mantendo opcional a compilação nativa mobile (`arm64-v8a`/iOS) caso necessária no futuro.

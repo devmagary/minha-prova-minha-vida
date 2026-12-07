@@ -8,7 +8,6 @@
   "scripts": {
     "dev:local": "node scripts/dev-local.mjs",
     "dev:web": "turbo run dev --filter=@mpmv/web",
-    "dev:mobile": "turbo run dev --filter=@mpmv/mobile",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build": "turbo run build",
     "test": "turbo run test",
