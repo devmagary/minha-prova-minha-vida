@@ -896,8 +896,12 @@ export async function listExams(
     .map((e) => {
       const group = groupsByExam.get(e.id);
       const canView = group ? group.shareQuestionsVisible || e.ownerEmail.toLowerCase() === normalizedOwner : true;
+      const printJobCount = state.printJobs.filter(
+        (pj) => pj.examId === e.id && pj.ownerEmail.toLowerCase() === normalizedOwner,
+      ).length;
       return {
         ...e,
+        printJobCount,
         isSharedGroup: Boolean(group),
         canViewColleagueQuestions: canView,
         items: e.items.map((it) => ({
@@ -922,6 +926,7 @@ export async function getExamById(
   if (pool) {
     const { rows } = await pool.query(
       `SELECT e.*, eg.id AS group_id, eg.share_questions_visible,
+              (SELECT count(*) FROM public.print_jobs pj WHERE pj.exam_id = e.id AND lower(pj.owner_email) = $2)::int AS print_job_count,
               EXISTS(
                 SELECT 1 FROM public.exam_group_members egm
                 WHERE egm.group_id = eg.id AND lower(egm.member_email) = $2
@@ -954,6 +959,7 @@ export async function getExamById(
       layoutConfig: r.layout_config,
       releaseLevel: r.release_level,
       releaseAt: r.release_at ? new Date(r.release_at).toISOString() : null,
+      printJobCount: Number(r.print_job_count ?? 0),
       isSharedGroup: Boolean(r.group_id),
       canViewColleagueQuestions: r.group_id ? shareVisible || isOwner : true,
       createdAt: new Date(r.created_at).toISOString(),
@@ -1009,8 +1015,12 @@ export async function getExamById(
 
   const qMap = new Map(state.questions.map((q) => [q.id, q]));
   const shareVisible = group?.shareQuestionsVisible ?? false;
+  const printJobCount = state.printJobs.filter(
+    (pj) => pj.examId === exam.id && pj.ownerEmail.toLowerCase() === normalizedOwner,
+  ).length;
   return {
     ...exam,
+    printJobCount,
     isSharedGroup: Boolean(group),
     canViewColleagueQuestions: group ? shareVisible || isOwner : true,
     items: exam.items.map((it) => ({
@@ -1751,28 +1761,80 @@ export async function lookupVariationForStudentPortal(variationCode: string): Pr
   return { job, variation, submission, student };
 }
 
-export async function deleteExam(id: string, ownerEmail: string): Promise<boolean> {
+export async function deleteExam(
+  id: string,
+  ownerEmail: string,
+  options?: { deleteJobs?: boolean },
+): Promise<{ deleted: boolean; deletedJobIds: string[] }> {
   const normalizedOwner = ownerEmail.trim().toLowerCase();
+  const deleteJobs = Boolean(options?.deleteJobs);
   const pool = await getPgPoolIfReachable();
   if (pool) {
-    const res = await pool.query(`DELETE FROM public.exams WHERE id=$1 AND lower(owner_email)=$2`, [
-      id,
-      normalizedOwner,
-    ]);
-    return (res.rowCount ?? 0) > 0;
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const deletedJobIds: string[] = [];
+      if (deleteJobs) {
+        const jobsRes = await client.query(
+          `SELECT id FROM public.print_jobs WHERE exam_id=$1 AND lower(owner_email)=$2`,
+          [id, normalizedOwner],
+        );
+        for (const row of jobsRes.rows) {
+          if (row.id) deletedJobIds.push(String(row.id));
+        }
+      }
+      const res = await client.query(
+        `DELETE FROM public.exams WHERE id=$1 AND lower(owner_email)=$2`,
+        [id, normalizedOwner],
+      );
+      const deleted = (res.rowCount ?? 0) > 0;
+      if (!deleted) {
+        await client.query("ROLLBACK");
+        return { deleted: false, deletedJobIds: [] };
+      }
+      if (deleteJobs && deletedJobIds.length > 0) {
+        await client.query(
+          `DELETE FROM public.print_jobs WHERE id = ANY($1::uuid[]) AND lower(owner_email)=$2`,
+          [deletedJobIds, normalizedOwner],
+        );
+      }
+      await client.query("COMMIT");
+      return { deleted: true, deletedJobIds };
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
   const state = readLocalState();
   const prevLen = state.exams.length;
   state.exams = state.exams.filter((e) => !(e.id === id && e.ownerEmail.toLowerCase() === normalizedOwner));
+  const deletedJobIds: string[] = [];
   if (state.exams.length < prevLen) {
     state.examGroups = (state.examGroups ?? []).filter((g) => g.examId !== id);
-    // Preserva lotes ja gerados desvinculando apenas examId
-    state.printJobs = state.printJobs.map((pj) =>
-      pj.examId === id ? { ...pj, examId: null } : pj,
-    );
+    if (deleteJobs) {
+      const targetJobIds = new Set(
+        state.printJobs
+          .filter((pj) => pj.examId === id && pj.ownerEmail.toLowerCase() === normalizedOwner)
+          .map((pj) => pj.id),
+      );
+      deletedJobIds.push(...targetJobIds);
+      const targetVarIds = new Set(
+        state.printVariations.filter((v) => targetJobIds.has(v.printJobId)).map((v) => v.id),
+      );
+      state.printJobs = state.printJobs.filter((pj) => !targetJobIds.has(pj.id));
+      state.printVariations = state.printVariations.filter((v) => !targetJobIds.has(v.printJobId));
+      state.submissions = state.submissions.filter((s) => !targetVarIds.has(s.variationId));
+    } else {
+      // Preserva lotes ja gerados desvinculando apenas examId
+      state.printJobs = state.printJobs.map((pj) =>
+        pj.examId === id ? { ...pj, examId: null } : pj,
+      );
+    }
     writeLocalState(state);
   }
-  return state.exams.length < prevLen;
+  return { deleted: state.exams.length < prevLen, deletedJobIds };
 }
 
 export async function updateClass(

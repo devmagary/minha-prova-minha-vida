@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { FileText, Plus, ArrowRight, Trash2 } from "lucide-react";
 import { LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
+import { removeJobPacks } from "@/lib/offlineDb";
 import type { ExamDTO, PrintJobDTO } from "@/lib/types";
 
 type JobWithCount = PrintJobDTO & { submissionCount: number; pendingReviewCount?: number };
@@ -20,6 +21,8 @@ export default function AvaliacoesPage() {
   const [title, setTitle] = useState("");
   const [preset, setPreset] = useState<LayoutPresetId>("ultra_compact");
   const [creating, setCreating] = useState(false);
+  const [deleteExamModal, setDeleteExamModal] = useState<ExamDTO | null>(null);
+  const [deletingExam, setDeletingExam] = useState(false);
 
   async function loadExams(nextScope = scope) {
     const examScope = nextScope === "answer_sheet" ? "all" : nextScope;
@@ -89,14 +92,33 @@ export default function AvaliacoesPage() {
     }
   }
 
-  async function handleDeleteExam(id: string, examTitle: string) {
-    if (!confirm(`Excluir a prova "${examTitle}"? Provas já impressas e notas registradas serão mantidas.`)) {
+  async function executeDeleteExam(exam: ExamDTO, deleteJobs: boolean) {
+    setDeletingExam(true);
+    try {
+      const url = deleteJobs ? `/api/exams/${exam.id}?deleteJobs=true` : `/api/exams/${exam.id}`;
+      const res = await fetch(url, { method: "DELETE" });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { deletedJobIds?: string[] };
+        if (Array.isArray(data.deletedJobIds) && data.deletedJobIds.length > 0) {
+          await removeJobPacks(data.deletedJobIds).catch(() => undefined);
+        }
+        setDeleteExamModal(null);
+        await loadExams();
+      }
+    } finally {
+      setDeletingExam(false);
+    }
+  }
+
+  async function handleDeleteExam(exam: ExamDTO) {
+    if ((exam.printJobCount ?? 0) > 0) {
+      setDeleteExamModal(exam);
       return;
     }
-    const res = await fetch(`/api/exams/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      await loadExams();
+    if (!confirm(`Excluir a prova "${exam.title}"?`)) {
+      return;
     }
+    await executeDeleteExam(exam, false);
   }
 
   async function handleDeleteJob(id: string, jobTitle: string) {
@@ -105,6 +127,7 @@ export default function AvaliacoesPage() {
     }
     const res = await fetch(`/api/jobs/${id}`, { method: "DELETE" });
     if (res.ok) {
+      await removeJobPacks([id]).catch(() => undefined);
       await loadExams();
     }
   }
@@ -228,12 +251,15 @@ export default function AvaliacoesPage() {
                     <p className="text-xs text-slate-500 mt-2">
                       {exam.items.length} questões · Total: {totalSum.toFixed(2)} pts · Alvo:{" "}
                       {exam.targetTotalScore.toFixed(2)} pts · Papel: {exam.layoutConfig.paperSize.toUpperCase()}
+                      {(exam.printJobCount ?? 0) > 0
+                        ? ` · ${exam.printJobCount} ${exam.printJobCount === 1 ? "lote impresso" : "lotes impressos"}`
+                        : ""}
                     </p>
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <button
                       type="button"
-                      onClick={() => void handleDeleteExam(exam.id, exam.title)}
+                      onClick={() => void handleDeleteExam(exam)}
                       className="min-h-[44px] inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 px-3 py-2 rounded-lg"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -318,6 +344,58 @@ export default function AvaliacoesPage() {
               <ArrowRight className="w-4 h-4" />
             </Link>
           ) : null}
+        </div>
+      ) : null}
+      {deleteExamModal ? (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-exam-modal-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="space-y-1.5">
+              <h3 id="delete-exam-modal-title" className="text-base font-bold text-slate-900">
+                Excluir avaliação com lotes impressos
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                A avaliação <strong className="text-slate-900">{deleteExamModal.title}</strong> possui{" "}
+                <strong className="text-slate-900">
+                  {deleteExamModal.printJobCount}{" "}
+                  {deleteExamModal.printJobCount === 1 ? "lote impresso" : "lotes impressos"}
+                </strong>
+                . Escolha o que deseja remover:
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={deletingExam}
+                onClick={() => void executeDeleteExam(deleteExamModal, false)}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold text-left disabled:opacity-50"
+              >
+                Excluir só o modelo da prova (manter lotes e notas)
+              </button>
+              <button
+                type="button"
+                disabled={deletingExam}
+                onClick={() => void executeDeleteExam(deleteExamModal, true)}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold text-left disabled:opacity-50"
+              >
+                {deletingExam
+                  ? "Excluindo..."
+                  : "Excluir prova + todos os lotes e correções dela"}
+              </button>
+              <button
+                type="button"
+                disabled={deletingExam}
+                onClick={() => setDeleteExamModal(null)}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </TeacherShell>

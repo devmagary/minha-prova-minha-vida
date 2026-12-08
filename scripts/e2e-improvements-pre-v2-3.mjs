@@ -823,9 +823,198 @@ async function main() {
     assert.equal(profBRegrade.status, 404);
     check("Bloco D: Anulação na UI, mapeamento embaralhado change_key, pós-regrade e isolamento 404 OK");
 
+    // 11.5. MODO OFFLINE & EXCLUSÃO DE AVALIAÇÕES — IndexedDB real, reconciliação, modal e fila 404
+    const readIdbState = async () =>
+      chrome.evalJs(`new Promise((resolve, reject) => {
+        const req = indexedDB.open("mpmv_offline_v2", 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(["sessionMeta", "jobPacks", "pendingQueue"], "readonly");
+          const out = {};
+          tx.objectStore("sessionMeta").getAll().onsuccess = (e) => { out.sessionMeta = e.target.result; };
+          tx.objectStore("jobPacks").getAll().onsuccess = (e) => { out.jobPacks = e.target.result; };
+          tx.objectStore("pendingQueue").getAll().onsuccess = (e) => { out.pendingQueue = e.target.result; };
+          tx.oncomplete = () => { db.close(); resolve(out); };
+          tx.onerror = () => reject(tx.error);
+        };
+      })`);
+
+    // Abrir /corrigir para popular IndexedDB com os lotes ativos reais no servidor
+    const activeCountBefore = (await (await fetch(`${baseUrl}/api/jobs`, { headers: authA })).json()).jobs.length;
+    assert.ok(activeCountBefore >= 2, `Esperava ao menos 2 lotes ativos, obteve ${activeCountBefore}`);
+    const labelBefore = `${activeCountBefore} lotes salvos no aparelho`;
+    await chrome.setViewport(1280, 800, false);
+    await chrome.navigate(`${baseUrl}/corrigir`);
+    await chrome.waitFor(`(document.body.innerText || "").includes(${JSON.stringify(labelBefore)})`, 15000);
+
+    // Injetar um lote fantasma (simulando lote apagado em outro aparelho) no IndexedDB real e recarregar /corrigir
+    await chrome.evalJs(`new Promise((resolve, reject) => {
+      const req = indexedDB.open("mpmv_offline_v2", 1);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("jobPacks", "readwrite");
+        tx.objectStore("jobPacks").put({
+          jobId: "ghost-deleted-job-999",
+          publicJobCode: "MP-GHOST9",
+          title: "Prova Fantasma Excluída",
+          tfScoringMode: "proportional",
+          isAnswerSheetOnly: false,
+          totalVariations: 1,
+          students: [],
+          variations: [],
+          cachedAt: new Date().toISOString(),
+        });
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = () => reject(tx.error);
+      };
+    })`);
+
+    await chrome.navigate(`${baseUrl}/corrigir`);
+    await chrome.waitFor(`(document.body.innerText || "").includes(${JSON.stringify(labelBefore)})`, 15000);
+    const idbAfterPrune = await readIdbState();
+    assert.equal(idbAfterPrune.jobPacks.length, activeCountBefore, `Esperava ${activeCountBefore} jobPacks após prune, obteve ${idbAfterPrune.jobPacks.length}`);
+    assert.equal(
+      idbAfterPrune.jobPacks.some((p) => p.jobId === "ghost-deleted-job-999"),
+      false,
+      "Lote fantasma deveria ter sido removido automaticamente do IndexedDB",
+    );
+    check("Offline: reconciliação automática remove lotes fantasmas do IndexedDB e corrige contador em /corrigir");
+
+    // Testar exclusão de avaliação MANTENDO lotes (default deleteJobs=false) via API real
+    const keepExamRes = await fetch(`${baseUrl}/api/exams`, {
+      method: "POST",
+      headers: authA,
+      body: JSON.stringify({ title: "Prova Modelo Só Exclusão", preset: "standard_1col" }),
+    });
+    assert.equal(keepExamRes.status, 201);
+    const { exam: keepExam } = await keepExamRes.json();
+    await fetch(`${baseUrl}/api/exams/${keepExam.id}`, {
+      method: "PATCH",
+      headers: authA,
+      body: JSON.stringify({
+        gradingMode: "free_sum",
+        items: [{ questionId: firstMcVar0.questionId, points: 5, pointsLocked: false, discursiveLines: 0, drawingBoxLines: 0 }],
+      }),
+    });
+    const keepGenRes = await fetch(`${baseUrl}/api/exams/${keepExam.id}/generate`, {
+      method: "POST",
+      headers: authA,
+      body: JSON.stringify({ randomizationMode: "none", copiesCount: 1 }),
+    });
+    assert.equal(keepGenRes.status, 200);
+    const { job: keepJob } = await keepGenRes.json();
+    const delOnlyModelRes = await fetch(`${baseUrl}/api/exams/${keepExam.id}`, {
+      method: "DELETE",
+      headers: authA,
+    });
+    assert.equal(delOnlyModelRes.status, 200);
+    const delOnlyModelData = await delOnlyModelRes.json();
+    assert.deepEqual(delOnlyModelData.deletedJobIds, []);
+    const jobsAfterKeep = await (await fetch(`${baseUrl}/api/jobs`, { headers: authA })).json();
+    assert.ok(jobsAfterKeep.jobs.some((j) => j.id === keepJob.id), "Lote deve ser preservado ao excluir só o modelo");
+    await fetch(`${baseUrl}/api/jobs/${keepJob.id}`, { method: "DELETE", headers: authA });
+
+    // Testar exclusão de avaliação COM lotes via modal real em /avaliacoes e limpeza imediata do IndexedDB
+    await chrome.navigate(`${baseUrl}/avaliacoes`);
+    await chrome.waitFor(`(document.body.innerText || "").includes("Prova Completa E2E")`);
+    await chrome.waitFor(`(document.body.innerText || "").includes("1 lote impresso")`);
+    await chrome.evalJs(`(() => {
+      const cards = Array.from(document.querySelectorAll("div")).filter(
+        (d) => (d.textContent || "").includes("Prova Completa E2E") && d.querySelector("button")
+      );
+      const card = cards[cards.length - 1];
+      const delBtn = Array.from(card.querySelectorAll("button")).find((b) => (b.textContent || "").includes("Excluir"));
+      if (!delBtn) throw new Error("Botão Excluir da avaliação não encontrado");
+      delBtn.click();
+    })()`);
+    await chrome.waitFor(`(document.body.innerText || "").includes("Excluir avaliação com lotes impressos")`);
+    await chrome.clickButtonByText("Excluir prova + todos os lotes e correções dela");
+    await chrome.waitFor(`!(document.body.innerText || "").includes("Prova Completa E2E")`);
+
+    const jobsAfterCascade = await (await fetch(`${baseUrl}/api/jobs`, { headers: authA })).json();
+    assert.equal(
+      jobsAfterCascade.jobs.some((j) => j.id === fullJobId),
+      false,
+      "Lote fullJobId deveria ter sido excluído junto com a avaliação",
+    );
+    const expectedCountAfterCascade = activeCountBefore - 1;
+    const labelAfterCascade =
+      expectedCountAfterCascade === 1
+        ? "1 lote salvo no aparelho"
+        : `${expectedCountAfterCascade} lotes salvos no aparelho`;
+    const idbAfterCascade = await readIdbState();
+    assert.equal(
+      idbAfterCascade.jobPacks.some((p) => p.jobId === fullJobId),
+      false,
+      "fullJobId deveria ter sido removido imediatamente do IndexedDB",
+    );
+    assert.equal(
+      idbAfterCascade.jobPacks.length,
+      expectedCountAfterCascade,
+      `Deve restar ${expectedCountAfterCascade} lotes no IndexedDB`,
+    );
+    check("Offline: modal de exclusão em /avaliacoes apaga prova + lotes no servidor e limpa IndexedDB imediatamente");
+
+    // Testar fila offline com item cujo lote foi excluído no servidor (404 -> aviso claro, sem loop, botão Descartar)
+    await chrome.evalJs(`new Promise((resolve, reject) => {
+      const req = indexedDB.open("mpmv_offline_v2", 1);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("pendingQueue", "readwrite");
+        tx.objectStore("pendingQueue").put({
+          clientSubmissionId: "e2e-orphaned-queue-item",
+          jobId: ${JSON.stringify(fullJobId)},
+          publicJobCode: "MP-DEL404",
+          variationCode: "MP-DEL404.0",
+          qrRaw: null,
+          studentId: null,
+          studentName: null,
+          enrollmentCode: null,
+          detectedAnswers: [],
+          objectiveScore: 5,
+          maxObjectiveScore: 10,
+          discursiveScore: 0,
+          needsReview: false,
+          annotatedImageBase64: null,
+          status: "pending",
+          createdAt: new Date().toISOString(),
+        });
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = () => reject(tx.error);
+      };
+    })`);
+
+    await chrome.navigate(`${baseUrl}/corrigir`);
+    await chrome.waitFor(`(document.body.innerText || "").includes(${JSON.stringify(labelAfterCascade)})`, 15000);
+    await chrome.waitFor(`(document.body.innerText || "").includes("Fila (1)")`, 10000);
+    await chrome.clickButtonByText("Fila (1)");
+    await chrome.waitFor(`(document.body.innerText || "").includes("Lote excluído no servidor")`, 10000);
+    await chrome.waitFor(`(document.body.innerText || "").includes("Este lote foi excluído no servidor e não pode mais ser enviado.")`);
+    const syncBtnDisabled = await chrome.evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").includes("Sincronizar Agora"));
+      return Boolean(btn && btn.disabled);
+    })()`);
+    assert.equal(syncBtnDisabled, true, "Botão Sincronizar Agora deve ficar desabilitado quando só há erro permanente (404)");
+    await chrome.clickButtonByText("Descartar");
+    await chrome.waitFor(`(document.body.innerText || "").includes("Fila (0)")`, 10000);
+    check("Offline: fila trata lote excluído (404) sem loop, exibe aviso claro e permite Descartar");
+
+    // Testar botão "Limpar cache" (zera jobPacks preservando sessionMeta) e "Atualizar Offline" (restaura lotes ativos)
+    await chrome.clickButtonByText("Limpar cache");
+    await chrome.waitFor(`(document.body.innerText || "").includes("0 lotes salvos no aparelho")`, 10000);
+    const idbAfterClear = await readIdbState();
+    assert.equal(idbAfterClear.jobPacks.length, 0);
+    assert.equal(idbAfterClear.sessionMeta.length, 1, "sessionMeta deve ser preservado ao limpar cache de lotes");
+    await chrome.clickButtonByText("Atualizar Offline");
+    await chrome.waitFor(`(document.body.innerText || "").includes(${JSON.stringify(labelAfterCascade)})`, 15000);
+    check("Offline: botões 'Limpar cache' e 'Atualizar Offline' funcionam preservando sessão");
+
     // 12. Responsividade Mobile (375x667) e 0 erros de console/exceção
     await chrome.setViewport(375, 667, true);
-    for (const route of ["/resultado", "/so-gabarito", "/avaliacoes", "/correcoes", `/correcoes/${sgJobId}`]) {
+    for (const route of ["/resultado", "/so-gabarito", "/avaliacoes", "/correcoes", `/correcoes/${sgJobId}`, "/corrigir"]) {
       await chrome.navigate(`${baseUrl}${route}`);
       const overflow = await chrome.evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
       assert.ok(overflow <= 1, `Overflow horizontal em ${route} (375x667): ${overflow}px`);

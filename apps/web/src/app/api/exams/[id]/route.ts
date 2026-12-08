@@ -83,7 +83,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const user = await getAuthenticatedTeacher(req);
   if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
 
-  const ok = await deleteExam(params.id, user.email);
-  if (!ok) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
-  return NextResponse.json({ ok: true });
+  const deleteJobs = req.nextUrl.searchParams.get("deleteJobs") === "true";
+  const result = await deleteExam(params.id, user.email, { deleteJobs });
+  if (!result.deleted) return NextResponse.json({ error: "Avaliação não encontrada." }, { status: 404 });
+  return NextResponse.json({ ok: true, deletedJobIds: result.deletedJobIds });
 }

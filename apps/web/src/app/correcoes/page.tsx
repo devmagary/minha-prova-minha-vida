@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, ClipboardCheck, Search, Trash2 } from "lucide-react";
 import type { ReleaseLevel } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
+import { removeJobPacks } from "@/lib/offlineDb";
 import type { PrintJobDTO } from "@/lib/types";
 
 type JobListItem = PrintJobDTO & {
@@ -44,6 +45,7 @@ export default function CorrecoesPage() {
     try {
       const res = await fetch(`/api/jobs/${jobId}`, { method: "DELETE" });
       if (res.ok) {
+        await removeJobPacks([jobId]).catch(() => undefined);
         setJobs((prev) => prev.filter((j) => j.id !== jobId));
         setConfirmDeleteId(null);
       }

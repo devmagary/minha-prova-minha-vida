@@ -98,6 +98,7 @@ export interface ExamDTO {
   releaseLevel: ReleaseLevel;
   releaseAt: string | null;
   items: ExamQuestionItemDTO[];
+  printJobCount?: number;
   isSharedGroup?: boolean;
   canViewColleagueQuestions?: boolean;
   createdAt: string;

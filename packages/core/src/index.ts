@@ -7,3 +7,4 @@ export * from "./grading/analytics";
 export * from "./grading/regrade";
 export * from "./exam/shuffler";
 export * from "./exam/qrCodec";
+export * from "./offline/syncRules";

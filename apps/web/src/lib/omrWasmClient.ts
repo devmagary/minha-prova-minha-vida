@@ -4,12 +4,18 @@ import {
   getSessionMeta,
   listPendingSubmissions,
   markPendingError,
+  pruneJobPacks,
   removePendingSubmission,
   saveJobPack,
   saveSessionMeta,
   type OfflineJobPack,
   type OfflinePendingSubmission,
 } from "./offlineDb";
+import {
+  classifyOfflineSyncError,
+  shouldAttemptAutoSync,
+  type OfflineErrorReason,
+} from "./offlineSyncRules";
 
 export interface OmrWasmQuestionResult {
   order: number;
@@ -146,7 +152,13 @@ export async function detectQrAndFiducialsLocal(
 
 export async function submitOfflineItemToServer(
   item: OfflinePendingSubmission,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  status?: number;
+  permanent?: boolean;
+  reason?: OfflineErrorReason;
+  error?: string;
+}> {
   const res = await fetch(`/api/jobs/${item.jobId}/grade-offline`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -166,46 +178,66 @@ export async function submitOfflineItemToServer(
   });
 
   if (res.ok) {
-    return { ok: true };
+    return { ok: true, status: res.status };
   }
-  let message = `Erro ao enviar (${res.status})`;
+  let serverMessage: string | undefined;
   try {
     const data = (await res.json()) as { error?: string };
-    if (data.error) message = data.error;
+    if (data.error) serverMessage = data.error;
   } catch {}
-  return { ok: false, error: message };
+  const classified = classifyOfflineSyncError(res.status, serverMessage);
+  return {
+    ok: false,
+    status: res.status,
+    permanent: classified.permanent,
+    reason: classified.reason,
+    error: classified.message,
+  };
 }
 
-let syncInFlight: Promise<{ sent: number; failed: number }> | null = null;
+let syncInFlight: Promise<{ sent: number; failed: number; skippedPermanent: number }> | null = null;
 
-export function syncPendingQueue(): Promise<{ sent: number; failed: number }> {
+export function syncPendingQueue(): Promise<{
+  sent: number;
+  failed: number;
+  skippedPermanent: number;
+}> {
   if (syncInFlight) return syncInFlight;
   syncInFlight = (async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      return { sent: 0, failed: 0 };
+      return { sent: 0, failed: 0, skippedPermanent: 0 };
     }
     const items = await listPendingSubmissions();
     let sent = 0;
     let failed = 0;
+    let skippedPermanent = 0;
     for (const item of items) {
+      if (!shouldAttemptAutoSync(item)) {
+        skippedPermanent += 1;
+        continue;
+      }
       try {
         const result = await submitOfflineItemToServer(item);
         if (result.ok) {
           await removePendingSubmission(item.clientSubmissionId);
           sent += 1;
         } else {
-          await markPendingError(item.clientSubmissionId, result.error || "Falha no envio");
+          await markPendingError(item.clientSubmissionId, result.error || "Falha no envio", {
+            permanent: result.permanent,
+            reason: result.reason,
+          });
           failed += 1;
         }
       } catch (err) {
         await markPendingError(
           item.clientSubmissionId,
           err instanceof Error ? err.message : "Sem conexão com o servidor.",
+          { permanent: false, reason: "transient" },
         );
         failed += 1;
       }
     }
-    return { sent, failed };
+    return { sent, failed, skippedPermanent };
   })().finally(() => {
     syncInFlight = null;
   });
@@ -215,10 +247,11 @@ export function syncPendingQueue(): Promise<{ sent: number; failed: number }> {
 export async function prefetchOfflineSessionAndJobs(maxJobs = 12): Promise<{
   email: string | null;
   cachedJobs: number;
+  removedJobs: number;
 }> {
   const meRes = await fetch("/api/auth/me", { cache: "no-store" });
   if (!meRes.ok) {
-    return { email: null, cachedJobs: 0 };
+    return { email: null, cachedJobs: 0, removedJobs: 0 };
   }
   const me = (await meRes.json()) as {
     authenticated: boolean;
@@ -232,11 +265,14 @@ export async function prefetchOfflineSessionAndJobs(maxJobs = 12): Promise<{
 
   const jobsRes = await fetch("/api/jobs", { cache: "no-store" });
   if (!jobsRes.ok) {
-    return { email, cachedJobs: 0 };
+    return { email, cachedJobs: 0, removedJobs: 0 };
   }
   const jobsData = (await jobsRes.json()) as { jobs: Array<{ id: string }> };
+  const activeJobs = jobsData.jobs || [];
+  const removedJobs = await pruneJobPacks(activeJobs.map((j) => j.id));
+
   let cachedJobs = 0;
-  for (const job of jobsData.jobs.slice(0, maxJobs)) {
+  for (const job of activeJobs.slice(0, maxJobs)) {
     try {
       const packRes = await fetch(`/api/jobs/${job.id}/offline-pack`, { cache: "no-store" });
       if (!packRes.ok) continue;
@@ -278,5 +314,5 @@ export async function prefetchOfflineSessionAndJobs(maxJobs = 12): Promise<{
   }
   void warmupOmrWorker().catch(() => undefined);
 
-  return { email, cachedJobs };
+  return { email, cachedJobs, removedJobs };
 }

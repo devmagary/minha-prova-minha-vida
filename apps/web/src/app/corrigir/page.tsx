@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { TeacherShell } from "@/components/TeacherShell";
 import {
+  clearJobPacksCache,
   getSessionMeta,
   listJobPacks,
   listPendingSubmissions,
@@ -134,7 +135,9 @@ export default function CorrigirMobilePage() {
     setHasOfflineKey(Boolean(meta?.qrVerificationKey));
     setPacks(cachedPacks);
     setPendingQueue(queue);
-    setSelectedJobId((prev) => prev || cachedPacks[0]?.jobId || "");
+    setSelectedJobId((prev) =>
+      cachedPacks.some((p) => p.jobId === prev) ? prev : cachedPacks[0]?.jobId || "",
+    );
   }, []);
 
   const stopCamera = useCallback(() => {
@@ -174,7 +177,7 @@ export default function CorrigirMobilePage() {
     };
     const onOffline = () => setIsOnline(false);
     const onQueueChanged = () => {
-      void listPendingSubmissions().then(setPendingQueue);
+      void refreshLocalState();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -195,13 +198,32 @@ export default function CorrigirMobilePage() {
     setPreparingOffline(true);
     setBanner(null);
     try {
-      await prefetchOfflineSessionAndJobs(15);
+      const result = await prefetchOfflineSessionAndJobs(15);
       await refreshLocalState();
+      setBanner({
+        tone: "ok",
+        text:
+          result.removedJobs > 0
+            ? `Cache atualizado: ${result.cachedJobs} ${result.cachedJobs === 1 ? "lote salvo" : "lotes salvos"} e ${result.removedJobs} ${result.removedJobs === 1 ? "lote excluído removido" : "lotes excluídos removidos"} do aparelho.`
+            : `Cache offline atualizado com ${result.cachedJobs} ${result.cachedJobs === 1 ? "lote salvo" : "lotes salvos"}.`,
+      });
     } catch {
       setBanner({ tone: "err", text: "Não foi possível preparar os pacotes offline agora." });
     } finally {
       setPreparingOffline(false);
     }
+  }
+
+  async function handleClearCache() {
+    const removed = await clearJobPacksCache();
+    await refreshLocalState();
+    setBanner({
+      tone: "ok",
+      text:
+        removed > 0
+          ? `${removed} ${removed === 1 ? "lote removido" : "lotes removidos"} do cache do aparelho. Sua fila pendente foi preservada.`
+          : "Nenhum lote salvo no cache para limpar.",
+    });
   }
 
   const processCapturedBytes = useCallback(
@@ -470,19 +492,26 @@ export default function CorrigirMobilePage() {
     }
     setSyncing(true);
     try {
-      const { sent, failed } = await syncPendingQueue();
+      const { sent, failed, skippedPermanent } = await syncPendingQueue();
       await refreshLocalState();
       setBanner({
-        tone: failed === 0 ? "ok" : "warn",
+        tone: failed === 0 && skippedPermanent === 0 ? "ok" : "warn",
         text:
-          failed === 0
+          failed === 0 && skippedPermanent === 0
             ? `${sent} ${sent === 1 ? "correção enviada" : "correções enviadas"} com sucesso!`
-            : `${sent} enviadas, ${failed} aguardando ajuste/conexão.`,
+            : skippedPermanent > 0 && failed === 0
+              ? `${sent} enviadas. ${skippedPermanent} ${skippedPermanent === 1 ? "item pertence a um lote excluído" : "itens pertencem a lotes excluídos"} — descarte na fila.`
+              : `${sent} enviadas, ${failed} aguardando ajuste/conexão.`,
       });
     } finally {
       setSyncing(false);
     }
   }
+
+  const syncableCount = useMemo(
+    () => pendingQueue.filter((item) => !item.permanentError).length,
+    [pendingQueue],
+  );
 
   const maxDiscursiveAllowed = gradedResult
     ? Math.max(0, Number((gradedResult.maxScore - gradedResult.omr.objectiveScore).toFixed(2)))
@@ -493,15 +522,26 @@ export default function CorrigirMobilePage() {
       title="Corrigir Provas"
       subtitle="Correção rápida pelo celular ou computador — funciona até sem internet."
       actions={
-        <button
-          type="button"
-          onClick={() => void handlePrepareOffline()}
-          disabled={preparingOffline || !isOnline}
-          className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${preparingOffline ? "animate-spin" : ""}`} />
-          <span>{preparingOffline ? "Baixando..." : "Preparar Offline"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handlePrepareOffline()}
+            disabled={preparingOffline || !isOnline}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${preparingOffline ? "animate-spin" : ""}`} />
+            <span>{preparingOffline ? "Atualizando..." : "Atualizar Offline"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleClearCache()}
+            disabled={packs.length === 0}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200 disabled:opacity-50"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Limpar cache</span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-4 max-w-2xl mx-auto">
@@ -803,7 +843,7 @@ export default function CorrigirMobilePage() {
               <button
                 type="button"
                 onClick={() => void handleManualSync()}
-                disabled={syncing || pendingQueue.length === 0 || !isOnline}
+                disabled={syncing || syncableCount === 0 || !isOnline}
                 className="min-h-[44px] px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
@@ -817,34 +857,59 @@ export default function CorrigirMobilePage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {pendingQueue.map((item) => (
-                  <div
-                    key={item.clientSubmissionId}
-                    className="rounded-lg border border-slate-200 p-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-mono text-xs font-bold text-slate-900 truncate">
-                        {item.variationCode} ({item.publicJobCode})
+                {pendingQueue.map((item) => {
+                  const isDeletedJob = item.permanentError || item.errorReason === "job_deleted";
+                  return (
+                    <div
+                      key={item.clientSubmissionId}
+                      className={`rounded-lg border p-3 flex flex-wrap items-center justify-between gap-3 ${
+                        isDeletedJob
+                          ? "border-red-200 bg-red-50/50"
+                          : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-slate-900 truncate">
+                            {item.variationCode} ({item.publicJobCode})
+                          </span>
+                          {isDeletedJob ? (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                              Lote excluído no servidor
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          Obj: {item.objectiveScore.toFixed(2)} · Disc: {item.discursiveScore.toFixed(2)}
+                        </div>
+                        {item.status === "error" && item.errorMessage ? (
+                          <div className="text-[11px] text-red-700 mt-0.5">{item.errorMessage}</div>
+                        ) : (
+                          <div className="text-[11px] text-amber-700 mt-0.5">Aguardando envio</div>
+                        )}
                       </div>
-                      <div className="text-xs text-slate-600">
-                        Obj: {item.objectiveScore.toFixed(2)} · Disc: {item.discursiveScore.toFixed(2)}
-                      </div>
-                      {item.status === "error" && item.errorMessage ? (
-                        <div className="text-[11px] text-red-600 mt-0.5">{item.errorMessage}</div>
+                      {isDeletedJob ? (
+                        <button
+                          type="button"
+                          onClick={() => void removePendingSubmission(item.clientSubmissionId).then(refreshLocalState)}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          Descartar
+                        </button>
                       ) : (
-                        <div className="text-[11px] text-amber-700 mt-0.5">Aguardando envio</div>
+                        <button
+                          type="button"
+                          onClick={() => void removePendingSubmission(item.clientSubmissionId).then(refreshLocalState)}
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          aria-label="Remover item da fila"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void removePendingSubmission(item.clientSubmissionId).then(refreshLocalState)}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
-                      aria-label="Remover item da fila"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

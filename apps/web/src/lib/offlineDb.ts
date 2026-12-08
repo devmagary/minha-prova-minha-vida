@@ -1,5 +1,7 @@
 "use client";
 
+import { computeStaleJobIds, type OfflineErrorReason } from "./offlineSyncRules";
+
 export interface OfflineSessionMeta {
   key: "current";
   email: string;
@@ -54,6 +56,8 @@ export interface OfflinePendingSubmission {
   annotatedImageBase64: string | null;
   status: "pending" | "error";
   errorMessage?: string;
+  permanentError?: boolean;
+  errorReason?: OfflineErrorReason;
   createdAt: string;
 }
 
@@ -158,6 +162,88 @@ export async function getJobPack(jobId: string): Promise<OfflineJobPack | null> 
   return item ?? null;
 }
 
+export async function removeJobPacks(jobIds: Iterable<string>): Promise<number> {
+  const ids = Array.from(new Set(jobIds)).filter(Boolean);
+  if (ids.length === 0) return 0;
+  const db = await openOfflineDb();
+  if (!db) return 0;
+  const tx = db.transaction([STORE_JOBS, STORE_QUEUE], "readwrite");
+  const jobStore = tx.objectStore(STORE_JOBS);
+  const queueStore = tx.objectStore(STORE_QUEUE);
+  const existingJobs = await reqResult<OfflineJobPack[]>(jobStore.getAll());
+  const idSet = new Set(ids);
+  let removed = 0;
+  for (const job of existingJobs) {
+    if (idSet.has(job.jobId)) {
+      jobStore.delete(job.jobId);
+      removed += 1;
+    }
+  }
+  const pendingItems = await reqResult<OfflinePendingSubmission[]>(queueStore.getAll());
+  for (const item of pendingItems) {
+    if (idSet.has(item.jobId)) {
+      queueStore.put({
+        ...item,
+        status: "error",
+        permanentError: true,
+        errorReason: "job_deleted",
+        errorMessage: "Este lote foi excluído no servidor e não pode mais ser enviado.",
+      });
+    }
+  }
+  await txDone(tx);
+  notifyQueueChanged();
+  return removed;
+}
+
+export async function pruneJobPacks(activeJobIds: Iterable<string>): Promise<number> {
+  const db = await openOfflineDb();
+  if (!db) return 0;
+  const activeSet = new Set(activeJobIds);
+  const tx = db.transaction([STORE_JOBS, STORE_QUEUE], "readwrite");
+  const jobStore = tx.objectStore(STORE_JOBS);
+  const queueStore = tx.objectStore(STORE_QUEUE);
+  const existingJobs = await reqResult<OfflineJobPack[]>(jobStore.getAll());
+  const staleIds = computeStaleJobIds(
+    existingJobs.map((j) => j.jobId),
+    activeSet,
+  );
+  for (const staleId of staleIds) {
+    jobStore.delete(staleId);
+  }
+  const pendingItems = await reqResult<OfflinePendingSubmission[]>(queueStore.getAll());
+  let queueUpdated = false;
+  for (const item of pendingItems) {
+    if (!activeSet.has(item.jobId) && !item.permanentError) {
+      queueStore.put({
+        ...item,
+        status: "error",
+        permanentError: true,
+        errorReason: "job_deleted",
+        errorMessage: "Este lote foi excluído no servidor e não pode mais ser enviado.",
+      });
+      queueUpdated = true;
+    }
+  }
+  await txDone(tx);
+  if (staleIds.length > 0 || queueUpdated) {
+    notifyQueueChanged();
+  }
+  return staleIds.length;
+}
+
+export async function clearJobPacksCache(): Promise<number> {
+  const db = await openOfflineDb();
+  if (!db) return 0;
+  const tx = db.transaction(STORE_JOBS, "readwrite");
+  const store = tx.objectStore(STORE_JOBS);
+  const count = await reqResult<number>(store.count());
+  store.clear();
+  await txDone(tx);
+  notifyQueueChanged();
+  return count;
+}
+
 export async function enqueueOfflineSubmission(item: OfflinePendingSubmission): Promise<void> {
   const db = await openOfflineDb();
   if (!db) return;
@@ -184,7 +270,11 @@ export async function removePendingSubmission(clientSubmissionId: string): Promi
   notifyQueueChanged();
 }
 
-export async function markPendingError(clientSubmissionId: string, message: string): Promise<void> {
+export async function markPendingError(
+  clientSubmissionId: string,
+  message: string,
+  options?: { permanent?: boolean; reason?: OfflineErrorReason },
+): Promise<void> {
   const db = await openOfflineDb();
   if (!db) return;
   const tx = db.transaction(STORE_QUEUE, "readwrite");
@@ -195,6 +285,8 @@ export async function markPendingError(clientSubmissionId: string, message: stri
       ...existing,
       status: "error",
       errorMessage: message,
+      permanentError: options?.permanent ?? existing.permanentError ?? false,
+      errorReason: options?.reason ?? existing.errorReason,
     });
   }
   await txDone(tx);
