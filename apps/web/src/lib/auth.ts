@@ -58,7 +58,7 @@ export function getQrHmacSecret(): string {
   return "troque-por-um-segredo-hex-forte-de-64-caracteres";
 }
 
-function getSessionSigningSecret(): string {
+export function getSessionSigningSecret(): string {
   const configured = (process.env.SESSION_SECRET || process.env.QR_HMAC_SECRET || "").trim();
   if (configured) return configured;
   if (isStrictProductionEnv()) {
@@ -67,12 +67,24 @@ function getSessionSigningSecret(): string {
   return "mpmv-dev-session-secret-change-me";
 }
 
+export function isGoogleOAuthConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_CLIENT_SECRET?.trim() &&
+      process.env.LOCAL_DEV_MODE !== "true",
+  );
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY &&
       process.env.LOCAL_DEV_MODE !== "true",
   );
+}
+
+export function isStrictProductionAuth(): boolean {
+  return isSupabaseConfigured() || isGoogleOAuthConfigured();
 }
 
 export function hashPasswordScrypt(password: string): string {

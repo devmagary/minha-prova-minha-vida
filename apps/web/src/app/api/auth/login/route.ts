@@ -3,7 +3,7 @@ import {
   createSignedSessionToken,
   getQrHmacSecret,
   isEmailAllowlistEnforced,
-  isSupabaseConfigured,
+  isStrictProductionAuth,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth";
 import { checkTeacherEmailAllowed } from "@/lib/accessControl";
@@ -11,7 +11,7 @@ import { authenticateLocalUser } from "@/lib/store";
 
 export async function POST(req: NextRequest) {
   try {
-    if (isSupabaseConfigured()) {
+    if (isStrictProductionAuth()) {
       return NextResponse.json(
         { error: "Em produção, o acesso é exclusivo via Entrar com o Google." },
         { status: 403 },
