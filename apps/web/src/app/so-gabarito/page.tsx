@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Download, ImagePlus, Trash2 } from "lucide-react";
-import { distributeExamScores, LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
+import {
+  distributeExamScores,
+  LAYOUT_PRESETS,
+  parseQuickAnswerKey,
+  type LayoutPresetId,
+} from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import { NumericInput } from "@/components/NumericInput";
 import { compressImageUnderLimit } from "@/lib/imageCompression";
@@ -84,34 +89,33 @@ export default function SoGabaritoPage() {
   }
 
   function handleApplyQuickKey() {
-    // Strip leading question numbers like "1.A 2)B" before reading letters A-H
-    const cleaned = quickKeyInput.replace(/\b\d+\s*[.):-]?\s*/g, " ").toUpperCase();
-    const matches = cleaned.match(/[A-H]/g) ?? [];
-    if (matches.length === 0) {
+    const parsedIndices = parseQuickAnswerKey(quickKeyInput, 60);
+    if (parsedIndices.length === 0) {
       setQuickKeyFeedback("Nenhuma letra de A até H encontrada.");
       return;
     }
 
-    const capped = matches.slice(0, 60);
     setRows((prev) => {
       let base = [...prev];
-      if (capped.length > base.length && base.every((r) => r.type === "mc")) {
-        const extra: KeyRow[] = Array.from({ length: capped.length - base.length }, (_, i) => ({
-          order: base.length + i + 1,
-          type: "mc",
-          points: base[base.length - 1]?.points ?? 1,
-          nItems: 5,
-          correctIndex: 0,
-          tfKey: [true, false, true],
-        }));
+      if (parsedIndices.length > base.length && base.every((r) => r.type === "mc")) {
+        const extra: KeyRow[] = Array.from(
+          { length: parsedIndices.length - base.length },
+          (_, i) => ({
+            order: base.length + i + 1,
+            type: "mc",
+            points: base[base.length - 1]?.points ?? 1,
+            nItems: 5,
+            correctIndex: 0,
+            tfKey: [true, false, true],
+          }),
+        );
         base = [...base, ...extra];
       }
 
       let cursor = 0;
       return base.map((row) => {
-        if (row.type !== "mc" || cursor >= capped.length) return row;
-        const letter = capped[cursor++]!;
-        const idx = letter.charCodeAt(0) - 65;
+        if (row.type !== "mc" || cursor >= parsedIndices.length) return row;
+        const idx = parsedIndices[cursor++]!;
         return {
           ...row,
           nItems: Math.max(row.nItems, idx + 1),
@@ -121,8 +125,8 @@ export default function SoGabaritoPage() {
     });
 
     const mcCount = rows.every((r) => r.type === "mc")
-      ? capped.length
-      : Math.min(capped.length, rows.filter((r) => r.type === "mc").length);
+      ? parsedIndices.length
+      : Math.min(parsedIndices.length, rows.filter((r) => r.type === "mc").length);
     setQuickKeyFeedback(`Gabarito aplicado em ${mcCount} ${mcCount === 1 ? "questão" : "questões"}.`);
   }
 

@@ -86,6 +86,8 @@ export function recomputeSubmissionFromAnswerKey(params: {
   }
 
   let objectiveCents = 0;
+  let annulledOpenCents = 0;
+  let maxNonAnnulledOpenCents = 0;
   let maxCents = 0;
   let anyReview = false;
   const nextDetected: DetectedAnswerRecord[] = [];
@@ -98,7 +100,9 @@ export function recomputeSubmissionFromAnswerKey(params: {
     const manualOverride = Boolean(existing?.manualOverride);
 
     if (ak.annulled === true) {
-      if (ak.type !== "open") {
+      if (ak.type === "open") {
+        annulledOpenCents += qMaxCents;
+      } else {
         objectiveCents += qMaxCents;
       }
       nextDetected.push({
@@ -207,6 +211,7 @@ export function recomputeSubmissionFromAnswerKey(params: {
         ...(manualOverride ? { manualOverride: true } : {}),
       });
     } else {
+      maxNonAnnulledOpenCents += qMaxCents;
       const needsReview = !manualOverride && params.discursiveScore <= 0;
       if (needsReview) anyReview = true;
 
@@ -228,11 +233,23 @@ export function recomputeSubmissionFromAnswerKey(params: {
 
   const maxScore = fromCents(maxCents);
   const objectiveScore = fromCents(objectiveCents);
-  const maxDiscursive = Math.max(0, fromCents(maxCents - objectiveCents));
-  const clampedDiscursiveCents = Math.max(
-    0,
-    Math.min(roundCents(params.discursiveScore), roundCents(maxDiscursive)),
-  );
+  const maxDiscursiveCents = Math.max(0, maxCents - objectiveCents);
+  let clampedDiscursiveCents = 0;
+  if (annulledOpenCents > 0) {
+    const manualDiscursiveCents = Math.max(
+      0,
+      Math.min(roundCents(params.discursiveScore), maxNonAnnulledOpenCents),
+    );
+    clampedDiscursiveCents = Math.min(
+      maxDiscursiveCents,
+      manualDiscursiveCents + annulledOpenCents,
+    );
+  } else {
+    clampedDiscursiveCents = Math.max(
+      0,
+      Math.min(roundCents(params.discursiveScore), maxDiscursiveCents),
+    );
+  }
   const discursiveScore = fromCents(clampedDiscursiveCents);
   const finalScore = fromCents(objectiveCents + clampedDiscursiveCents);
 
@@ -378,4 +395,31 @@ export function applyRegradeToVariationKey(params: {
       annulled: false,
     };
   });
+}
+
+/**
+ * Extracts multiple-choice answer indices (0..7 for A..H) from pasted text like
+ * "ABCDE" or "Gabarito: 1-A, 2.B, 3)C, Q4:D" without leaking prose letters.
+ */
+export function parseQuickAnswerKey(raw: string, maxQuestions = 60): number[] {
+  const rawTokens = raw.trim().split(/[\s,;/|]+/);
+  const result: number[] = [];
+
+  for (const rawToken of rawTokens) {
+    if (!rawToken) continue;
+    // Ignore lowercase PT-BR prepositions ("de", "da") so prose like "Prova de Matemática" yields []
+    if (rawToken === "de" || rawToken === "da") continue;
+
+    const token = rawToken.toUpperCase();
+    const stripped = token
+      .replace(/^(?:Q\.?\s*)?\d+\s*[.):-]?\s*/, "")
+      .replace(/[:.\-)]+$/, "");
+    if (!stripped || !/^[A-H]+$/.test(stripped)) continue;
+    for (const ch of stripped) {
+      result.push(ch.charCodeAt(0) - 65);
+      if (result.length >= maxQuestions) return result;
+    }
+  }
+
+  return result;
 }

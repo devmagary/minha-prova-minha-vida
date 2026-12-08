@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { recomputeSubmissionFromAnswerKey } from "@mpmv/core";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { callEngineOmrGrade } from "@/lib/engine";
 import { enforceFreeTierQuota } from "@/lib/quotas";
@@ -89,14 +90,38 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       );
     }
 
-    const totalMax = Number(
-      variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
-    );
-    const resolvedMaxScore = totalMax > 0 ? totalMax : omr.maxObjectiveScore;
-    const objectiveScore = Number(omr.objectiveScore.toFixed(2));
-    const maxDiscursive = Math.max(0, Number((resolvedMaxScore - objectiveScore).toFixed(2)));
-    const clampedDiscursive = Math.max(0, Math.min(discursiveScore, maxDiscursive));
-    const finalScore = Number((objectiveScore + clampedDiscursive).toFixed(2));
+    let detectedAnswers: unknown[] = omr.questions;
+    let objectiveScore: number;
+    let clampedDiscursive: number;
+    let finalScore: number;
+    let resolvedMaxScore: number;
+    let status: "pending_review" | "confirmed";
+
+    if (omr.questions.length > 0 && variation.answerKey.length > 0) {
+      const recomputed = recomputeSubmissionFromAnswerKey({
+        answerKey: variation.answerKey,
+        tfScoringMode: details.job.tfScoringMode,
+        detectedAnswers: omr.questions,
+        discursiveScore,
+      });
+      detectedAnswers = recomputed.detectedAnswers;
+      objectiveScore = recomputed.objectiveScore;
+      clampedDiscursive = recomputed.discursiveScore;
+      finalScore = recomputed.finalScore;
+      resolvedMaxScore = recomputed.maxScore;
+      status = recomputed.needsReview ? "pending_review" : "confirmed";
+    } else {
+      const totalMax = Number(
+        variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
+      );
+      resolvedMaxScore = totalMax > 0 ? totalMax : omr.maxObjectiveScore;
+      objectiveScore = Number(omr.objectiveScore.toFixed(2));
+      const maxDiscursive = Math.max(0, Number((resolvedMaxScore - objectiveScore).toFixed(2)));
+      clampedDiscursive = Math.max(0, Math.min(discursiveScore, maxDiscursive));
+      finalScore = Number((objectiveScore + clampedDiscursive).toFixed(2));
+      status = omr.needsReview ? "pending_review" : "confirmed";
+    }
+
     const resolvedStudentId = studentIdOverride ?? variation.studentId ?? omr.student?.id ?? null;
 
     const submission = await upsertGradingSubmission({
@@ -107,7 +132,7 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       studentId: resolvedStudentId,
       studentName: omr.student?.name ?? null,
       enrollmentCode: omr.student?.code ?? null,
-      detectedAnswers: omr.questions,
+      detectedAnswers,
       manualOverrides: {},
       objectiveScore,
       discursiveScore: clampedDiscursive,
@@ -116,7 +141,7 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       scanImageBase64: omr.annotatedImageBase64
         ? `data:image/jpeg;base64,${omr.annotatedImageBase64}`
         : null,
-      status: omr.needsReview ? "pending_review" : "confirmed",
+      status,
     });
 
     return NextResponse.json({ submission, omr });

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { decodeAndVerifyQrPayload } from "@mpmv/core";
+import { decodeAndVerifyQrPayload, recomputeSubmissionFromAnswerKey } from "@mpmv/core";
 import { getAuthenticatedTeacher, getQrHmacSecret } from "@/lib/auth";
 import { enforceFreeTierQuota } from "@/lib/quotas";
 import { getPrintJobDetails, upsertGradingSubmission } from "@/lib/store";
@@ -107,32 +107,55 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       }
     }
 
-    const totalMax = Number(
-      variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
-    );
-    const maxObjectiveFromKey = Number(
-      variation.answerKey
-        .filter((q) => q.type !== "open")
-        .reduce((acc, q) => acc + Number(q.points), 0)
-        .toFixed(2),
-    );
-    const resolvedMaxScore = totalMax > 0 ? totalMax : maxObjectiveFromKey || 10;
-    const maxObjAllowed = maxObjectiveFromKey > 0 ? maxObjectiveFromKey : resolvedMaxScore;
-
-    const rawObjective = Number(body.objectiveScore) || 0;
-    const objectiveScore = Number(Math.max(0, Math.min(rawObjective, maxObjAllowed)).toFixed(2));
-    const maxDiscursive = Math.max(0, Number((resolvedMaxScore - objectiveScore).toFixed(2)));
     const rawDiscursive = Number(body.discursiveScore) || 0;
-    const discursiveScore = Number(Math.max(0, Math.min(rawDiscursive, maxDiscursive)).toFixed(2));
-    const finalScore = Number((objectiveScore + discursiveScore).toFixed(2));
-
     const studentIdInput = (body.studentId || "").trim() || null;
     const resolvedStudentId = studentIdInput ?? variation.studentId ?? qrStudent?.id ?? null;
-    const detectedAnswers = Array.isArray(body.detectedAnswers)
+    const rawDetectedAnswers = Array.isArray(body.detectedAnswers)
       ? body.detectedAnswers
       : Array.isArray(body.questions)
         ? body.questions
         : [];
+
+    let detectedAnswers: unknown[] = rawDetectedAnswers;
+    let objectiveScore: number;
+    let discursiveScore: number;
+    let finalScore: number;
+    let resolvedMaxScore: number;
+    let status: "pending_review" | "confirmed";
+
+    if (rawDetectedAnswers.length > 0 && variation.answerKey.length > 0) {
+      const recomputed = recomputeSubmissionFromAnswerKey({
+        answerKey: variation.answerKey,
+        tfScoringMode: details.job.tfScoringMode,
+        detectedAnswers: rawDetectedAnswers,
+        discursiveScore: rawDiscursive,
+      });
+      detectedAnswers = recomputed.detectedAnswers;
+      objectiveScore = recomputed.objectiveScore;
+      discursiveScore = recomputed.discursiveScore;
+      finalScore = recomputed.finalScore;
+      resolvedMaxScore = recomputed.maxScore;
+      status = recomputed.needsReview ? "pending_review" : "confirmed";
+    } else {
+      const totalMax = Number(
+        variation.answerKey.reduce((acc, q) => acc + Number(q.points), 0).toFixed(2),
+      );
+      const maxObjectiveFromKey = Number(
+        variation.answerKey
+          .filter((q) => q.type !== "open")
+          .reduce((acc, q) => acc + Number(q.points), 0)
+          .toFixed(2),
+      );
+      resolvedMaxScore = totalMax > 0 ? totalMax : maxObjectiveFromKey || 10;
+      const maxObjAllowed = maxObjectiveFromKey > 0 ? maxObjectiveFromKey : resolvedMaxScore;
+
+      const rawObjective = Number(body.objectiveScore) || 0;
+      objectiveScore = Number(Math.max(0, Math.min(rawObjective, maxObjAllowed)).toFixed(2));
+      const maxDiscursive = Math.max(0, Number((resolvedMaxScore - objectiveScore).toFixed(2)));
+      discursiveScore = Number(Math.max(0, Math.min(rawDiscursive, maxDiscursive)).toFixed(2));
+      finalScore = Number((objectiveScore + discursiveScore).toFixed(2));
+      status = body.needsReview ? "pending_review" : "confirmed";
+    }
 
     const submission = await upsertGradingSubmission({
       ownerEmail: user.email,
@@ -149,7 +172,7 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
       finalScore,
       maxScore: resolvedMaxScore,
       scanImageBase64: scanImageDataUri,
-      status: body.needsReview ? "pending_review" : "confirmed",
+      status,
     });
 
     return NextResponse.json({ submission, idempotent: false });
