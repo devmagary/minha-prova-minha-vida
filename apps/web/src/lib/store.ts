@@ -1221,12 +1221,14 @@ export async function savePrintJobWithVariations(
 
 export async function listPrintJobs(
   ownerEmail: string,
-): Promise<Array<PrintJobDTO & { submissionCount: number }>> {
+): Promise<Array<PrintJobDTO & { submissionCount: number; pendingReviewCount: number }>> {
   const normalizedOwner = ownerEmail.trim().toLowerCase();
   const pool = await getPgPoolIfReachable();
   if (pool) {
     const { rows } = await pool.query(
-      `SELECT pj.*, (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id)::int AS sub_count
+      `SELECT pj.*,
+              (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id)::int AS sub_count,
+              (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id AND gs.status = 'pending_review')::int AS pending_count
        FROM public.print_jobs pj WHERE lower(pj.owner_email) = $1 ORDER BY pj.created_at DESC`,
       [normalizedOwner],
     );
@@ -1248,6 +1250,7 @@ export async function listPrintJobs(
       pdfStoragePath: r.pdf_storage_path,
       createdAt: new Date(r.created_at).toISOString(),
       submissionCount: r.sub_count ?? 0,
+      pendingReviewCount: r.pending_count ?? 0,
     }));
   }
   const state = readLocalState();
@@ -1255,9 +1258,41 @@ export async function listPrintJobs(
     .filter((j) => j.ownerEmail.toLowerCase() === normalizedOwner)
     .map((j) => {
       const varIds = new Set(state.printVariations.filter((v) => v.printJobId === j.id).map((v) => v.id));
-      const submissionCount = state.submissions.filter((s) => varIds.has(s.variationId)).length;
-      return { ...j, submissionCount };
+      const jobSubs = state.submissions.filter((s) => varIds.has(s.variationId));
+      const submissionCount = jobSubs.length;
+      const pendingReviewCount = jobSubs.filter((s) => s.status === "pending_review").length;
+      return { ...j, submissionCount, pendingReviewCount };
     });
+}
+
+export async function deletePrintJob(jobIdOrCode: string, ownerEmail: string): Promise<boolean> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const res = await pool.query(
+      `DELETE FROM public.print_jobs
+       WHERE (id::text = $1 OR lower(public_job_code) = lower($1))
+         AND lower(owner_email) = $2`,
+      [jobIdOrCode, normalizedOwner],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  const state = readLocalState();
+  const target = state.printJobs.find(
+    (j) =>
+      j.ownerEmail.toLowerCase() === normalizedOwner &&
+      (j.id === jobIdOrCode || j.publicJobCode.toLowerCase() === jobIdOrCode.toLowerCase()),
+  );
+  if (!target) return false;
+  const varIds = new Set(
+    state.printVariations.filter((v) => v.printJobId === target.id).map((v) => v.id),
+  );
+  state.printJobs = state.printJobs.filter((j) => j.id !== target.id);
+  state.printVariations = state.printVariations.filter((v) => v.printJobId !== target.id);
+  state.submissions = state.submissions.filter((s) => !varIds.has(s.variationId));
+  writeLocalState(state);
+  return true;
 }
 
 export async function getPrintJobDetails(

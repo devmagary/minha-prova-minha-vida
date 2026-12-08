@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ReleasePolicySchema } from "@mpmv/core";
 import { getAuthenticatedTeacher } from "@/lib/auth";
-import { getPrintJobDetails, listAllStudents, updateJobReleasePolicy } from "@/lib/store";
+import { deletePrintJob, getPrintJobDetails, listAllStudents, updateJobReleasePolicy } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -46,4 +46,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { jobId: str
       { status: 400 },
     );
   }
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: { jobId: string } }) {
+  const user = await getAuthenticatedTeacher(req);
+  if (!user) return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+
+  const deleted = await deletePrintJob(params.jobId, user.email);
+  if (!deleted) return NextResponse.json({ error: "Lote não encontrado." }, { status: 404 });
+  return NextResponse.json({ deleted: true });
 }

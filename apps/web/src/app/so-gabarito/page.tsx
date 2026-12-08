@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, ImagePlus, Trash2 } from "lucide-react";
-import { LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
+import Link from "next/link";
+import { ArrowRight, Download, ImagePlus, Trash2 } from "lucide-react";
+import { distributeExamScores, LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import { NumericInput } from "@/components/NumericInput";
 import { compressImageUnderLimit } from "@/lib/imageCompression";
@@ -39,6 +40,10 @@ export default function SoGabaritoPage() {
   );
   const [loading, setLoading] = useState(false);
   const [resultInfo, setResultInfo] = useState("");
+  const [createdJobId, setCreatedJobId] = useState<string | null>(null);
+  const [quickKeyInput, setQuickKeyInput] = useState("");
+  const [quickKeyFeedback, setQuickKeyFeedback] = useState("");
+  const [targetTotalScore, setTargetTotalScore] = useState(10);
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
@@ -78,10 +83,69 @@ export default function SoGabaritoPage() {
     }
   }
 
+  function handleApplyQuickKey() {
+    // Strip leading question numbers like "1.A 2)B" before reading letters A-H
+    const cleaned = quickKeyInput.replace(/\b\d+\s*[.):-]?\s*/g, " ").toUpperCase();
+    const matches = cleaned.match(/[A-H]/g) ?? [];
+    if (matches.length === 0) {
+      setQuickKeyFeedback("Nenhuma letra de A até H encontrada.");
+      return;
+    }
+
+    const capped = matches.slice(0, 60);
+    setRows((prev) => {
+      let base = [...prev];
+      if (capped.length > base.length && base.every((r) => r.type === "mc")) {
+        const extra: KeyRow[] = Array.from({ length: capped.length - base.length }, (_, i) => ({
+          order: base.length + i + 1,
+          type: "mc",
+          points: base[base.length - 1]?.points ?? 1,
+          nItems: 5,
+          correctIndex: 0,
+          tfKey: [true, false, true],
+        }));
+        base = [...base, ...extra];
+      }
+
+      let cursor = 0;
+      return base.map((row) => {
+        if (row.type !== "mc" || cursor >= capped.length) return row;
+        const letter = capped[cursor++]!;
+        const idx = letter.charCodeAt(0) - 65;
+        return {
+          ...row,
+          nItems: Math.max(row.nItems, idx + 1),
+          correctIndex: idx,
+        };
+      });
+    });
+
+    const mcCount = rows.every((r) => r.type === "mc")
+      ? capped.length
+      : Math.min(capped.length, rows.filter((r) => r.type === "mc").length);
+    setQuickKeyFeedback(`Gabarito aplicado em ${mcCount} ${mcCount === 1 ? "questão" : "questões"}.`);
+  }
+
+  function handleDistributeScores() {
+    const result = distributeExamScores({
+      targetTotal: targetTotalScore,
+      mode: "target_auto",
+      items: rows.map((r) => ({ id: String(r.order), points: r.points, locked: false })),
+    });
+    const byOrder = new Map(result.items.map((it) => [it.id, it.points]));
+    setRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        points: byOrder.get(String(row.order)) ?? row.points,
+      })),
+    );
+  }
+
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setErrorMsg("");
+    setCreatedJobId(null);
     setResultInfo("Acordando motor PDF...");
     try {
       const res = await fetch("/api/answer-sheets/generate", {
@@ -110,7 +174,7 @@ export default function SoGabaritoPage() {
       const data = (await res.json()) as {
         pdfBase64?: string;
         pageCount?: number;
-        job?: { publicJobCode: string };
+        job?: { id: string; publicJobCode: string };
         error?: string;
       };
       if (!res.ok || !data.pdfBase64) {
@@ -127,6 +191,7 @@ export default function SoGabaritoPage() {
       a.download = `so-gabarito-${data.job?.publicJobCode || "lote"}.pdf`;
       a.click();
       URL.revokeObjectURL(url);
+      setCreatedJobId(data.job?.id ?? null);
       setResultInfo(
         `Cartões gerados com sucesso (${data.pageCount ?? 1} página(s)) no modo ${LAYOUT_PRESETS[preset].label} — Código: ${data.job?.publicJobCode}. Disponível em Correções.`,
       );
@@ -279,8 +344,64 @@ export default function SoGabaritoPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2.5">
-          <h3 className="text-sm font-bold text-slate-800 mb-2">Gabarito Oficial</h3>
+        <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-800">Gabarito Oficial</h3>
+            <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full">
+              Soma atual: {rows.reduce((acc, r) => acc + Number(r.points || 0), 0).toFixed(2)} pts
+            </span>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 grid lg:grid-cols-12 gap-3 items-end">
+            <div className="lg:col-span-7 space-y-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Colar gabarito rápido (ex: ABCDE A B C...)
+              </label>
+              <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <input
+                  type="text"
+                  value={quickKeyInput}
+                  onChange={(e) => setQuickKeyInput(e.target.value)}
+                  placeholder="Cole as letras seguidas ou separadas por espaço/vírgula"
+                  className="flex-1 min-w-0 min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono uppercase bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyQuickKey}
+                  className="min-h-[44px] px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0"
+                >
+                  Aplicar gabarito
+                </button>
+              </div>
+              {quickKeyFeedback ? (
+                <p className="text-[11px] font-medium text-emerald-700">{quickKeyFeedback}</p>
+              ) : null}
+            </div>
+
+            <div className="lg:col-span-5 flex flex-wrap sm:flex-nowrap items-end gap-2">
+              <div className="flex-1 min-w-[110px]">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nota Total Alvo
+                </label>
+                <NumericInput
+                  value={targetTotalScore}
+                  min={0}
+                  max={1000}
+                  step={0.5}
+                  ariaLabel="Nota Total Alvo"
+                  onChange={setTargetTotalScore}
+                  className="w-full min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleDistributeScores}
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
+              >
+                Dividir igualmente
+              </button>
+            </div>
+          </div>
           {rows.map((r, idx) => (
             <div key={r.order} className="flex flex-wrap items-center gap-3 py-2 border-b border-slate-100">
               <span className="w-10 font-mono text-xs font-bold">Q.{r.order}</span>
@@ -370,8 +491,17 @@ export default function SoGabaritoPage() {
           <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{errorMsg}</div>
         ) : null}
         {resultInfo ? (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
-            {resultInfo}
+          <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex flex-wrap items-center justify-between gap-2">
+            <span>{resultInfo}</span>
+            {createdJobId ? (
+              <Link
+                href={`/correcoes/${createdJobId}`}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shrink-0"
+              >
+                Ir para Correções deste Lote
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            ) : null}
           </div>
         ) : null}
 
