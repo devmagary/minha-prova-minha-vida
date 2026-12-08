@@ -16,23 +16,32 @@ export function generateVariationPin(length = 6): string {
   return out;
 }
 
+function isStrictProductionEnv(): boolean {
+  return process.env.NODE_ENV === "production" && process.env.LOCAL_DEV_MODE !== "true";
+}
+
 export function getAllowedTeacherEmail(): string {
-  return (process.env.ALLOWED_TEACHER_EMAIL || "dev.magary@gmail.com").trim().toLowerCase();
+  const configured = (process.env.ALLOWED_TEACHER_EMAIL || "").trim().toLowerCase();
+  if (configured) return configured;
+  return isStrictProductionEnv() ? "" : "professor@local.dev";
 }
 
 export function getQrHmacSecret(): string {
-  return (
-    process.env.QR_HMAC_SECRET ||
-    "troque-por-um-segredo-hex-forte-de-64-caracteres"
-  ).trim();
+  const configured = (process.env.QR_HMAC_SECRET || "").trim();
+  if (configured) return configured;
+  if (isStrictProductionEnv()) {
+    throw new Error("QR_HMAC_SECRET obrigatorio em producao.");
+  }
+  return "troque-por-um-segredo-hex-forte-de-64-caracteres";
 }
 
 function getSessionSigningSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    process.env.QR_HMAC_SECRET ||
-    "mpmv-dev-session-secret-change-me"
-  );
+  const configured = (process.env.SESSION_SECRET || process.env.QR_HMAC_SECRET || "").trim();
+  if (configured) return configured;
+  if (isStrictProductionEnv()) {
+    throw new Error("SESSION_SECRET ou QR_HMAC_SECRET obrigatorio em producao.");
+  }
+  return "mpmv-dev-session-secret-change-me";
 }
 
 export function isSupabaseConfigured(): boolean {

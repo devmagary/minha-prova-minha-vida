@@ -21,11 +21,12 @@ function isPublicPath(pathname: string): boolean {
 }
 
 function getEdgeSessionSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    process.env.QR_HMAC_SECRET ||
-    "mpmv-dev-session-secret-change-me"
-  );
+  const configured = (process.env.SESSION_SECRET || process.env.QR_HMAC_SECRET || "").trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production" && process.env.LOCAL_DEV_MODE !== "true") {
+    return "";
+  }
+  return "mpmv-dev-session-secret-change-me";
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -53,11 +54,14 @@ async function verifyLocalCookieHmacEdge(token: string | undefined): Promise<boo
   const sig = token.slice(dotIdx + 1);
   if (!body || !sig) return false;
 
+  const secret = getEdgeSessionSecret();
+  if (!secret) return false;
+
   try {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
       "raw",
-      enc.encode(getEdgeSessionSecret()),
+      enc.encode(secret),
       { name: "HMAC", hash: "SHA-256" },
       false,
       ["sign"],
