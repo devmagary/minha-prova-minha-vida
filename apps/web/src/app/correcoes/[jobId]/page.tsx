@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Camera, Check, CheckCircle2, Download, Eye, ShieldCheck, Upload, X } from "lucide-react";
+import { Camera, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, Download, Eye, ShieldCheck, Upload, X } from "lucide-react";
 import type { QuestionOverrideInput, ReleaseLevel } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import { getSessionMeta, saveJobPack } from "@/lib/offlineDb";
@@ -85,7 +85,9 @@ export default function JobDetailPage() {
   const [dragActive, setDragActive] = useState(false);
   const [message, setMessage] = useState("");
   const [batchReviewCount, setBatchReviewCount] = useState(0);
-  const [reviewFilter, setReviewFilter] = useState<"all" | "pending_review">("all");
+  const [reviewFilter, setReviewFilter] = useState<"all" | "pending_review" | "missing">("all");
+  const [showCodes, setShowCodes] = useState(false);
+  const [codesCopied, setCodesCopied] = useState(false);
   const [auditSubId, setAuditSubId] = useState<string | null>(null);
   const [draftOverrides, setDraftOverrides] = useState<Record<number, QuestionOverrideInput>>({});
   const [savingAudit, setSavingAudit] = useState(false);
@@ -325,11 +327,24 @@ export default function JobDetailPage() {
   }
 
   const pendingReviewSubmissions = submissions.filter((s) => s.status === "pending_review");
+  const submittedVarIds = new Set(submissions.map((s) => s.variationId));
+  const missingVariations = variations.filter((v) => !submittedVarIds.has(v.id));
+  const studentById = new Map(students.map((s) => [s.id, s]));
   const visibleSubmissions =
     reviewFilter === "pending_review" ? pendingReviewSubmissions : submissions;
   const variationById = new Map(variations.map((v) => [v.id, v]));
   const auditSub = auditSubId ? (submissions.find((s) => s.id === auditSubId) ?? null) : null;
   const auditVariation = auditSub ? variationById.get(auditSub.variationId) : undefined;
+
+  async function handleCopyCodesList() {
+    const lines = variations.map((v) => {
+      const st = v.studentId ? studentById.get(v.studentId) : undefined;
+      return `${v.variationCode} | PIN: ${v.variationPin || "—"}${st ? ` | ${st.enrollmentCode} — ${st.fullName}` : ""}`;
+    });
+    await navigator.clipboard.writeText(lines.join("\n")).catch(() => undefined);
+    setCodesCopied(true);
+    setTimeout(() => setCodesCopied(false), 2500);
+  }
 
   return (
     <TeacherShell
@@ -509,27 +524,103 @@ export default function JobDetailPage() {
           >
             Precisam Conferência ({pendingReviewSubmissions.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setReviewFilter("missing")}
+            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+              reviewFilter === "missing"
+                ? "bg-indigo-600 text-white border-indigo-600"
+                : "bg-white text-indigo-700 border-indigo-300"
+            }`}
+          >
+            Faltam Corrigir ({missingVariations.length})
+          </button>
         </div>
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 p-4 mb-5">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
-          Códigos Individuais dos Alunos ({variations.length})
-        </h3>
-        <div className="flex flex-wrap gap-2">
-          {variations.map((v) => (
-            <div
-              key={v.id}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs flex items-center gap-2"
-            >
-              <span className="font-mono font-bold text-slate-800">{v.variationCode}</span>
-              <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                {v.variationPin || "—"}
-              </span>
-            </div>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCodes((prev) => !prev)}
+            className="min-h-[44px] inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700 hover:text-indigo-700"
+          >
+            {showCodes ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {showCodes
+              ? `Ocultar códigos e PINs (${variations.length})`
+              : `Mostrar códigos e PINs (${variations.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyCodesList()}
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            {codesCopied ? "Copiado!" : "Copiar lista"}
+          </button>
         </div>
+
+        {showCodes ? (
+          <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-slate-100">
+            {variations.map((v) => {
+              const st = v.studentId ? studentById.get(v.studentId) : undefined;
+              return (
+                <div
+                  key={v.id}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs flex items-center gap-2"
+                >
+                  <span className="font-mono font-bold text-slate-800">{v.variationCode}</span>
+                  <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                    {v.variationPin || "—"}
+                  </span>
+                  {st ? (
+                    <span className="text-[11px] text-slate-600 truncate max-w-[160px]">
+                      {st.fullName}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
+
+      {reviewFilter === "missing" ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+          {missingVariations.length === 0 ? (
+            <div className="p-4 text-center text-xs text-emerald-700 font-medium">
+              Todas as folhas emitidas já foram corrigidas!
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {missingVariations.map((v) => {
+                const st = v.studentId ? studentById.get(v.studentId) : undefined;
+                return (
+                  <div
+                    key={v.id}
+                    className="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold text-slate-900">{v.variationCode}</div>
+                      {st ? (
+                        <div className="text-slate-700 truncate">
+                          {st.enrollmentCode} — {st.fullName}
+                        </div>
+                      ) : (
+                        <div className="text-slate-500">Cartão avulso ainda não enviado</div>
+                      )}
+                    </div>
+                    <span className="font-mono text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2 py-1 rounded shrink-0">
+                      PIN: {v.variationPin || "—"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Cards empilhados para mobile (< md) */}
       <div className="md:hidden space-y-3">
@@ -745,6 +836,8 @@ export default function JobDetailPage() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
 
       {auditSub ? (
         <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-2 sm:p-4">
