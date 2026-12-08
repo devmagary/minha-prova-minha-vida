@@ -2,42 +2,47 @@
 node_modules/
 .pnpm-store/
 
-# Builds e caches
+# Builds, testes e caches (Next.js / Turborepo / Vitest)
 .next/
 out/
 dist/
 build/
 .turbo/
-.expo/
-web-build/
+coverage/
 *.tsbuildinfo
+
+# Deploy e infraestrutura local (Vercel / Supabase CLI)
+.vercel/
+supabase/.temp/
+supabase/.branches/
 
 # Variaveis de ambiente e segredos
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
 
-# Python / Docker Exam Engine
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
-.pytest_cache/
+# Rust / Cargo / WASM / Exam Engine
+# (apps/web/public/wasm/ e versionado propositalmente para deploy na Vercel Free)
+target/
+packages/omr-core-rs/pkg/
+**/*.rs.bk
 services/exam-engine/tmp/
 
-# Storage local de desenvolvimento e logs
+# Storage local de desenvolvimento, evidencias e logs
 apps/web/.local-storage/
 trabalho/
+.pytest_cache/
 *.log
 npm-debug.log*
 pnpm-debug.log*
 
-# Rust / Cargo
-target/
-
 # Sistema operacional e IDEs
 .DS_Store
 Thumbs.db
+desktop.ini
+*.swp
+*.swo
 .vscode/
 .idea/
