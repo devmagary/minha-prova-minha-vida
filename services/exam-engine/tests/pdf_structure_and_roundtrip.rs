@@ -1064,3 +1064,328 @@ async fn http_api_contract_parity() {
     );
     assert_eq!(omr_parsed.objective_score, direct.objective_score);
 }
+
+fn sign_mpmv2_body(body: &str, secret: &str) -> String {
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    let sig_full = hex::encode(mac.finalize().into_bytes());
+    format!("MPMV2:{body}.{}", &sig_full[..24])
+}
+
+#[test]
+fn roundtrip_40_question_so_gabarito_and_full_exam_real_world() {
+    let fonts = FontLibrary::global();
+    let secret = "secret-40q-world-2026";
+    let blue_pen = Rgb([22u8, 42u8, 138u8]);
+
+    // === Parte A: So Gabarito de 40 questoes MC (2 cartoes/folha em A4 Ultra-Compacto) ===
+    let sg_keys: Vec<usize> = (0..40).map(|i| i % 5).collect();
+    let q_stream_sg: String = sg_keys.iter().map(|k| char::from(b'0' + (*k as u8))).collect();
+    let body_sg0 = format!("SG-40REAL;0;;p;5;25|{q_stream_sg}");
+    let body_sg1 = format!("SG-40REAL;1;;p;5;25|{q_stream_sg}");
+    let qr_sg0 = sign_mpmv2_body(&body_sg0, secret);
+    let qr_sg1 = sign_mpmv2_body(&body_sg1, secret);
+    assert!(qr_sg0.starts_with("MPMV2:"));
+    assert!(qr_sg0.len() < 130, "QR MPMV2 de 40 MC muito grande: {}", qr_sg0.len());
+
+    let sg_req = AnswerSheetOnlyRequest {
+        exam_title: "Simulado Real 40 Questões".into(),
+        instructions: "Marque com caneta azul ou preta.".into(),
+        total_score: 10.0,
+        header: HeaderConfig::default(),
+        layout: LayoutConfig {
+            preset: "ultra_compact".into(),
+            paper_size: "a4".into(),
+            margins_cm: MarginsCm { top: 0.5, right: 0.5, bottom: 0.5, left: 0.5 },
+            answer_sheets_per_page: 2,
+            ..LayoutConfig::default()
+        },
+        questions_spec: (1..=40)
+            .map(|o| AnswerSheetQuestionSpec {
+                order: o,
+                question_type: "mc".into(),
+                points: 0.25,
+                n_items: 5,
+            })
+            .collect(),
+        variations: vec![
+            VariationInputModel {
+                variation_index: 0,
+                variation_code: "SG-40REAL.0".into(),
+                qr_text: Some(qr_sg0),
+                student: None,
+                questions: Vec::new(),
+            },
+            VariationInputModel {
+                variation_index: 1,
+                variation_code: "SG-40REAL.1".into(),
+                qr_text: Some(qr_sg1),
+                student: None,
+                questions: Vec::new(),
+            },
+        ],
+        watermark_mode: "none".into(),
+        watermark_label: None,
+    };
+
+    let (sg_pdf_bytes, sg_pages, sg_doc) =
+        compile_answer_sheets_only_pdf(&sg_req, fonts.clone()).unwrap();
+    let sg_lopdf = Document::load_mem(&sg_pdf_bytes).unwrap();
+    assert_eq!(sg_pages, 1, "2 cartoes de 40 questoes devem caber em 1 folha A4");
+    assert_eq!(sg_lopdf.get_pages().len(), 1);
+
+    let sg_pngs = render_doc_pages_png(&sg_doc, 1, 2.5).unwrap();
+    let full_page_rgb = image::load_from_memory(&sg_pngs[0]).unwrap().to_rgb8();
+    // Recorta apenas o cartao superior (primeira metade da pagina)
+    let crop_h = full_page_rgb.height() / 2 + 20;
+    let mut card_rgb = image::imageops::crop_imm(&full_page_rgb, 0, 0, full_page_rgb.width(), crop_h).to_image();
+    let card_gray = DynamicImage::ImageRgb8(card_rgb.clone()).to_luma8();
+
+    let sg_obj_specs: Vec<ObjectiveQuestionSpec> = (1..=40)
+        .map(|o| ObjectiveQuestionSpec {
+            order: o,
+            question_type: "mc".into(),
+            n_items: 5,
+        })
+        .collect();
+    let sg_spec = compute_omr_layout(&sg_obj_specs);
+    let (_qr, sg_qr_quad) = detect_qr_code(&card_gray).expect("QR MPMV2 do So Gabarito 40Q nao encontrado");
+    let sg_fid_quad = detect_fiducial_quad(&card_gray, &sg_spec, Some(&sg_qr_quad))
+        .expect("Fiduciais do So Gabarito 40Q nao encontrados");
+    let span_px_w = sg_fid_quad[1][0] - sg_fid_quad[0][0];
+
+    // Q1..Q28: marcacao cheia; Q29..Q35: traco parcial de caneta azul; Q36..Q38: em branco; Q39..Q40: dupla marcacao
+    let mut expected_choices: Vec<Vec<usize>> = Vec::with_capacity(40);
+    let mut expected_score = 0.0_f64;
+    for q_idx in 0..40usize {
+        let row = &sg_spec.rows[q_idx];
+        let key_idx = sg_keys[q_idx];
+        if q_idx < 28 {
+            let mark = if q_idx % 2 == 0 { key_idx } else { (key_idx + 1) % 5 };
+            if mark == key_idx {
+                expected_score += 0.25;
+            }
+            let b = &row.bubbles[mark];
+            let (bx, by) = bilinear_point(&sg_fid_quad, b.u, b.v);
+            let br = (b.r_u * span_px_w * 0.85).max(3.0);
+            draw_filled_circle(&mut card_rgb, bx, by, br, blue_pen);
+            expected_choices.push(vec![mark]);
+        } else if q_idx < 35 {
+            // Traco parcial realista com caneta azul (2 sub-circulos deslocados cobrindo ~70%)
+            let mark = key_idx;
+            expected_score += 0.25;
+            let b = &row.bubbles[mark];
+            let (bx, by) = bilinear_point(&sg_fid_quad, b.u, b.v);
+            let br = (b.r_u * span_px_w * 0.62).max(2.5);
+            draw_filled_circle(&mut card_rgb, bx - br * 0.22, by, br, blue_pen);
+            draw_filled_circle(&mut card_rgb, bx + br * 0.22, by + br * 0.12, br * 0.9, blue_pen);
+            expected_choices.push(vec![mark]);
+        } else if q_idx < 38 {
+            // Em branco intencional
+            expected_choices.push(Vec::new());
+        } else {
+            // Dupla marcacao intencional (a e b)
+            for mark in [0usize, 1usize] {
+                let b = &row.bubbles[mark];
+                let (bx, by) = bilinear_point(&sg_fid_quad, b.u, b.v);
+                let br = (b.r_u * span_px_w * 0.85).max(3.0);
+                draw_filled_circle(&mut card_rgb, bx, by, br, blue_pen);
+            }
+            expected_choices.push(vec![0, 1]);
+        }
+    }
+
+    // Sombra + rotacao 2.5 deg + JPEG
+    let (cw, ch) = card_rgb.dimensions();
+    for y in 0..ch {
+        let fy = y as f32 / ch as f32;
+        for x in 0..cw {
+            let fx = x as f32 / cw as f32;
+            let shade = 0.76 + 0.24 * (1.0 - 0.55 * fx - 0.45 * fy);
+            let p = card_rgb.get_pixel_mut(x, y);
+            p[0] = ((p[0] as f32) * shade).clamp(0.0, 255.0) as u8;
+            p[1] = ((p[1] as f32) * shade).clamp(0.0, 255.0) as u8;
+            p[2] = ((p[2] as f32) * shade).clamp(0.0, 255.0) as u8;
+        }
+    }
+    let sg_rotated = rotate_about_center(
+        &card_rgb,
+        2.5_f32.to_radians(),
+        Interpolation::Bilinear,
+        imageproc::geometric_transformations::Border::Constant(Rgb([220, 220, 220])),
+    );
+    let mut sg_jpg = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(sg_rotated)
+        .write_to(&mut sg_jpg, ImageFormat::Jpeg)
+        .unwrap();
+    let sg_resp = grade_image(
+        &sg_jpg.into_inner(),
+        &OmrGradeOptions {
+            qr_hmac_secret: Some(secret.into()),
+            tf_scoring_mode: Some("proportional".into()),
+            ..Default::default()
+        },
+    );
+    assert!(sg_resp.success, "OMR 40Q So Gabarito falhou: {:?}", sg_resp.warnings);
+    assert!(sg_resp.qr_valid);
+    assert!(sg_resp.fiducials_found);
+    assert!(sg_resp.needs_review, "Deve sinalizar conferencia pelas brancas/duplas");
+    assert_eq!(sg_resp.variation_code.as_deref(), Some("SG-40REAL.0"));
+    assert_eq!(sg_resp.questions.len(), 40);
+    for (idx, q_got) in sg_resp.questions.iter().enumerate() {
+        assert_eq!(
+            q_got.selected_indices, expected_choices[idx],
+            "So Gabarito 40Q divergencia em Q{}",
+            idx + 1
+        );
+        if idx >= 35 && idx < 38 {
+            assert_eq!(q_got.status, "blank", "Q{} deveria ser blank", idx + 1);
+        } else if idx >= 38 {
+            assert_eq!(q_got.status, "multiple_marked", "Q{} deveria ser multiple_marked", idx + 1);
+        } else {
+            assert_eq!(q_got.status, "marked_single", "Q{} deveria ser marked_single", idx + 1);
+        }
+    }
+    assert!(
+        (sg_resp.objective_score - expected_score).abs() < 0.01,
+        "Score esperado {expected_score} != {}",
+        sg_resp.objective_score
+    );
+    let sg_crop = STANDARD.decode(sg_resp.annotated_image_base64.unwrap()).unwrap();
+    assert!(sg_crop.len() <= 340 * 1024);
+
+    // === Parte B: Prova Completa de 40 questoes (34 MC + 4 V/F x2 + 2 Discursivas, separate_sheet, aluno nominal) ===
+    let mut full_qs: Vec<VariationQuestionModel> = Vec::with_capacity(40);
+    let mut full_q_stream = String::new();
+    for o in 1..=34u32 {
+        let correct = (o as usize) % 5;
+        full_q_stream.push(char::from(b'0' + (correct as u8)));
+        full_qs.push(VariationQuestionModel {
+            order: o,
+            question_id: format!("fq-{o}"),
+            question_type: "mc".into(),
+            points: 0.25,
+            stem_text: format!("Enunciado da questão {o} sobre ciências."),
+            stem_doc: None,
+            options: (0..5)
+                .map(|i| QuestionOptionModel {
+                    id: format!("o{i}"),
+                    text: format!("Alternativa {i}"),
+                    doc: None,
+                    is_correct: i == correct,
+                })
+                .collect(),
+            discursive_lines: 0,
+            drawing_box_lines: 0,
+        });
+    }
+    for o in 35..=38u32 {
+        full_q_stream.push_str("(t:10)");
+        full_qs.push(VariationQuestionModel {
+            order: o,
+            question_id: format!("fq-{o}"),
+            question_type: "tf".into(),
+            points: 0.25,
+            stem_text: format!("Julgue os itens da questão {o}:"),
+            stem_doc: None,
+            options: vec![
+                QuestionOptionModel { id: "v".into(), text: "Item 1".into(), doc: None, is_correct: true },
+                QuestionOptionModel { id: "f".into(), text: "Item 2".into(), doc: None, is_correct: false },
+            ],
+            discursive_lines: 0,
+            drawing_box_lines: 0,
+        });
+    }
+    for o in 39..=40u32 {
+        full_q_stream.push_str("(d)");
+        full_qs.push(VariationQuestionModel {
+            order: o,
+            question_id: format!("fq-{o}"),
+            question_type: "open".into(),
+            points: 0.25,
+            stem_text: format!("Disserte brevemente na questão {o}."),
+            stem_doc: None,
+            options: Vec::new(),
+            discursive_lines: 3,
+            drawing_box_lines: 0,
+        });
+    }
+
+    let body_full = format!(
+        "EX-40REAL;0;;p;5;25;st-ana;2026401;Ana%20J%C3%BAlia%20Concei%C3%A7%C3%A3o|{full_q_stream}"
+    );
+    let qr_full = sign_mpmv2_body(&body_full, secret);
+    let mut full_req = make_exam_request("economic", false, "a4", 1);
+    full_req.layout.answer_sheet_position = "separate_sheet".into();
+    full_req.variations[0].variation_code = "EX-40REAL.0".into();
+    full_req.variations[0].qr_text = Some(qr_full);
+    full_req.variations[0].student = Some(StudentInfoModel {
+        id: "st-ana".into(),
+        code: "2026401".into(),
+        name: "Ana Júlia Conceição".into(),
+    });
+    full_req.variations[0].questions = full_qs;
+
+    let (_full_pdf, full_pages, full_docs) = compile_exam_pdf(&full_req, fonts).unwrap();
+    assert!(full_pages >= 2, "Prova completa 40Q + folha separada deve ter >= 2 paginas");
+
+    let doc0 = &full_docs[0];
+    let last_idx = doc0.pages.len() - 1;
+    let pix = typst_render::render(&doc0.pages[last_idx], 2.5);
+    let mut last_rgb = image::load_from_memory(&pix.encode_png().unwrap()).unwrap().to_rgb8();
+    let last_gray = DynamicImage::ImageRgb8(last_rgb.clone()).to_luma8();
+
+    let full_obj_specs = normalize_omr_questions_from_variation(&full_req.variations[0].questions);
+    assert_eq!(full_obj_specs.len(), 38);
+    let full_spec = compute_omr_layout(&full_obj_specs);
+    assert_eq!(full_spec.rows.len(), 42);
+
+    let (_fq, f_qr_quad) = detect_qr_code(&last_gray).expect("QR MPMV2 prova 40Q ausente");
+    let f_fid_quad = detect_fiducial_quad(&last_gray, &full_spec, Some(&f_qr_quad))
+        .expect("Fiduciais prova 40Q ausentes");
+    let f_span_w = f_fid_quad[1][0] - f_fid_quad[0][0];
+
+    for (r_idx, row) in full_spec.rows.iter().enumerate() {
+        let bubble_idx = if row.question_type == "mc" {
+            (row.question_order as usize) % 5
+        } else {
+            row.sub_item_index // sub 0 -> V (0), sub 1 -> F (1)
+        };
+        let b = &row.bubbles[bubble_idx];
+        let (bx, by) = bilinear_point(&f_fid_quad, b.u, b.v);
+        let br = (b.r_u * f_span_w * 0.85).max(3.0);
+        draw_filled_circle(&mut last_rgb, bx, by, br, blue_pen);
+        let _ = r_idx;
+    }
+
+    let full_rot = rotate_about_center(
+        &last_rgb,
+        -2.0_f32.to_radians(),
+        Interpolation::Bilinear,
+        imageproc::geometric_transformations::Border::Constant(Rgb([220, 220, 220])),
+    );
+    let mut full_jpg = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(full_rot)
+        .write_to(&mut full_jpg, ImageFormat::Jpeg)
+        .unwrap();
+    let full_resp = grade_image(
+        &full_jpg.into_inner(),
+        &OmrGradeOptions {
+            qr_hmac_secret: Some(secret.into()),
+            tf_scoring_mode: Some("proportional".into()),
+            ..Default::default()
+        },
+    );
+    assert!(full_resp.success, "OMR prova completa 40Q falhou: {:?}", full_resp.warnings);
+    assert_eq!(full_resp.questions.len(), 40);
+    assert_eq!(
+        full_resp.student.as_ref().map(|s| s.name.as_str()),
+        Some("Ana Júlia Conceição")
+    );
+    assert!((full_resp.objective_score - 9.5).abs() < 0.01);
+    for q in &full_resp.questions[..38] {
+        assert!(q.is_correct, "Questao objetiva Q{} incorreta", q.order);
+    }
+    assert_eq!(full_resp.questions[38].question_type, "open");
+    assert_eq!(full_resp.questions[39].question_type, "open");
+}

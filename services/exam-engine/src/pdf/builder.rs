@@ -669,7 +669,7 @@ pub fn compile_single_variation_doc(
         .qr_text
         .clone()
         .unwrap_or_else(|| format!("{}?code={}", req.result_portal_url, var.variation_code));
-    let (omr_svg, _) = render_omr_block_svg(
+    let (omr_svg, omr_spec) = render_omr_block_svg(
         &var.variation_code,
         &qr_text,
         &obj_qs,
@@ -679,10 +679,18 @@ pub fn compile_single_variation_doc(
     let svg_name = format!("omr_{v_idx}.svg");
     assets.insert(svg_name.clone(), omr_svg.into_bytes());
 
+    let (pw_pt, ph_pt) = paper_dimensions_pt(&layout.paper_size);
+    let pw_mm = pw_pt * 25.4 / 72.0;
+    let ph_mm = ph_pt * 25.4 / 72.0;
+    let avail_w_mm = (pw_mm - (layout.margins_cm.left + layout.margins_cm.right) * 10.0).max(60.0);
+    let avail_h_mm = (ph_mm - (layout.margins_cm.top + layout.margins_cm.bottom) * 10.0 - 26.0).max(45.0);
+    let svg_ratio = (omr_spec.card_w_mm as f64) / (omr_spec.card_h_mm.max(1.0) as f64);
+    let fitted_w_mm = avail_w_mm.min(avail_h_mm * svg_ratio).max(45.0);
+
     let omr_block_typst = format!(
         r##"
 #block(breakable: false, width: 100%, above: 0.6em, below: 0.5em)[
-  #align(center)[#image("{svg_name}", width: 100%)]
+  #align(center)[#image("{svg_name}", width: {fitted_w_mm:.2}mm)]
   #align(center)[#text(size: 7.5pt, fill: luma(90))[{check_at}: {portal}?code={code}]]
 ]
 "##,
@@ -788,6 +796,19 @@ pub fn compile_answer_sheets_only_pdf(
         &mut assets,
     );
 
+    let (pw_pt, ph_pt) = paper_dimensions_pt(&layout.paper_size);
+    let pw_mm = pw_pt * 25.4 / 72.0;
+    let ph_mm = ph_pt * 25.4 / 72.0;
+    let avail_w_mm = (pw_mm - (layout.margins_cm.left + layout.margins_cm.right) * 10.0).max(60.0);
+    let avail_h_mm = (ph_mm - (layout.margins_cm.top + layout.margins_cm.bottom) * 10.0).max(80.0);
+    let cols = if per_page == 4 { 2 } else { 1 };
+    let rows_on_page = per_page.div_ceil(cols);
+    let slot_w_mm = (avail_w_mm - ((cols - 1) as f64) * 3.0) / (cols as f64) - 5.0;
+    let overhead_per_card = if custom_hdr_file.is_some() { 29.0 } else { 18.0 };
+    let slot_h_mm = ((avail_h_mm - 7.0 - ((rows_on_page - 1) as f64) * 3.5) / (rows_on_page as f64)
+        - overhead_per_card)
+        .max(32.0);
+
     let mut cards_typst = Vec::with_capacity(req.variations.len());
     for (idx, var) in req.variations.iter().enumerate() {
         let qr_text = var
@@ -801,7 +822,7 @@ pub fn compile_answer_sheets_only_pdf(
         } else {
             req.instructions.as_str()
         };
-        let (omr_svg, _) = render_omr_block_svg(
+        let (omr_svg, omr_spec) = render_omr_block_svg(
             &var.variation_code,
             &qr_text,
             &obj_qs,
@@ -810,6 +831,9 @@ pub fn compile_answer_sheets_only_pdf(
         );
         let svg_name = format!("sheet_{idx}.svg");
         assets.insert(svg_name.clone(), omr_svg.into_bytes());
+
+        let svg_ratio = (omr_spec.card_w_mm as f64) / (omr_spec.card_h_mm.max(1.0) as f64);
+        let fitted_w_mm = slot_w_mm.min(slot_h_mm * svg_ratio).max(40.0);
 
         let student_line = match st_name {
             Some(n) if !n.is_empty() => format!(
@@ -837,7 +861,7 @@ pub fn compile_answer_sheets_only_pdf(
   #v(0.2em)
   #text(size: 0.8em)[{student_line}]
   #v(0.25em)
-  #align(center)[#image("{svg_name}", width: 100%)]
+  #align(center)[#image("{svg_name}", width: {fitted_w_mm:.2}mm)]
 ]
 "##,
             title = escape_typst_text(&req.exam_title),
@@ -847,7 +871,6 @@ pub fn compile_answer_sheets_only_pdf(
         cards_typst.push(card);
     }
 
-    let cols = if per_page == 4 { 2 } else { 1 };
     let col_spec = vec!["1fr"; cols].join(", ");
     for (chunk_idx, chunk) in cards_typst.chunks(per_page).enumerate() {
         if chunk_idx > 0 {

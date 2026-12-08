@@ -165,14 +165,19 @@ pub fn render_omr_block_svg(
         ));
     }
 
+    let label_font_mm = if spec.rows.len() > 16 { "2.15" } else { "2.4" };
     for row in &spec.rows {
         let Some(first_bubble) = row.bubbles.first() else {
             continue;
         };
         let y_mm = oy + first_bubble.v * sh;
+        let label_x = if row.label_u > 0.0 {
+            ox + row.label_u * sw
+        } else {
+            ox + 14.5
+        };
         parts.push(format!(
-            "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"2.4\" font-weight=\"bold\" text-anchor=\"end\" fill=\"#111111\">{}</text>",
-            ox + 14.5,
+            "<text x=\"{label_x:.2}\" y=\"{:.2}\" font-family=\"sans-serif\" font-size=\"{label_font_mm}\" font-weight=\"bold\" text-anchor=\"end\" fill=\"#111111\">{}</text>",
             y_mm + 0.85,
             xml_escape(&row.row_label)
         ));
