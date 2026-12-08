@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
       type: ak.type,
       points: ak.points,
       correctAnswer: ak.type === "mc" ? ak.correctIndex : ak.type === "tf" ? ak.tfKey : null,
+      annulled: Boolean(ak.annulled),
     }));
 
     if (policy.releaseLevel === "public_key") {
@@ -80,19 +81,24 @@ export async function POST(req: NextRequest) {
     );
     const credentialMatched = matchedVariationPin || matchedStudentCred;
 
-    const detectedByOrder = new Map<number, unknown>();
-    const earnedByOrder = new Map<number, number>();
+    const detectedByOrder = new Map<
+      number,
+      {
+        selectedIndices?: number[];
+        tfMarks?: string[];
+        earnedPoints?: number;
+        isCorrect?: boolean;
+      }
+    >();
     for (const da of found.submission.detectedAnswers as Array<{
       order?: number;
       selectedIndices?: number[];
       tfMarks?: string[];
       earnedPoints?: number;
+      isCorrect?: boolean;
     }>) {
       if (typeof da.order === "number") {
-        detectedByOrder.set(da.order, da.selectedIndices ?? da.tfMarks ?? null);
-        if (typeof da.earnedPoints === "number") {
-          earnedByOrder.set(da.order, da.earnedPoints);
-        }
+        detectedByOrder.set(da.order, da);
       }
     }
 
@@ -105,11 +111,21 @@ export async function POST(req: NextRequest) {
       maxScore: found.submission.maxScore,
       objectiveScore: found.submission.objectiveScore,
       discursiveScore: found.submission.discursiveScore,
-      answerKey: answerKeyFormatted.map((ak) => ({
-        ...ak,
-        studentAnswer: detectedByOrder.get(ak.order),
-        earnedPoints: earnedByOrder.get(ak.order),
-      })),
+      answerKey: answerKeyFormatted.map((ak) => {
+        const da = detectedByOrder.get(ak.order);
+        const studentAnswer =
+          ak.type === "tf"
+            ? (da?.tfMarks ?? null)
+            : ak.type === "mc"
+              ? (da?.selectedIndices ?? null)
+              : null;
+        return {
+          ...ak,
+          studentAnswer,
+          earnedPoints: da?.earnedPoints,
+          isCorrect: ak.annulled ? true : da?.isCorrect,
+        };
+      }),
       scanImageUrl: found.submission.scanImageBase64,
     };
 

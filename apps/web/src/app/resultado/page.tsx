@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Lock, Search, ShieldAlert } from "lucide-react";
+import { Check, CheckCircle2, Lock, Search, ShieldAlert, X } from "lucide-react";
 import type { ControlledStudentResult } from "@mpmv/core";
 
 type PortalApiResponse =
@@ -12,14 +12,46 @@ type PortalApiResponse =
 
 const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
-function formatAnswer(val: unknown): string {
-  if (typeof val === "number") return LETTERS[val] || String(val + 1);
+function formatCorrectAnswer(val: unknown, type: "mc" | "tf" | "open", annulled?: boolean): string {
+  if (annulled) return "Anulada";
+  if (type === "open") return "Discursiva";
+  if (type === "mc") {
+    if (typeof val === "number") return LETTERS[val] ?? String(val + 1);
+    return "—";
+  }
   if (Array.isArray(val)) {
     return val
       .map((item) => {
-        if (typeof item === "boolean") return item ? "V" : "F";
-        if (item === "T" || item === 1) return "V";
-        if (item === "F" || item === 0) return "F";
+        if (item === true || item === "T" || item === 1) return "V";
+        if (item === false || item === "F" || item === 0) return "F";
+        return "—";
+      })
+      .join(" · ");
+  }
+  return "—";
+}
+
+function formatStudentAnswer(val: unknown, type: "mc" | "tf" | "open"): string {
+  if (type === "open") return "Discursiva";
+  if (type === "mc") {
+    if (Array.isArray(val)) {
+      if (val.length === 0) return "Em branco";
+      const mapped = val.map((idx) =>
+        typeof idx === "number" ? (LETTERS[idx] ?? String(idx + 1)) : String(idx),
+      );
+      return mapped.length === 1 ? mapped[0]! : `${mapped.join(", ")} (dupla)`;
+    }
+    if (typeof val === "number") return LETTERS[val] ?? String(val + 1);
+    return "—";
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return "Em branco";
+    return val
+      .map((item) => {
+        if (item === true || item === "T" || item === 1) return "V";
+        if (item === false || item === "F" || item === 0) return "F";
+        if (item === "multiple_marked") return "Dupla";
+        if (item === "blank") return "—";
         return String(item);
       })
       .join(" · ");
@@ -162,20 +194,88 @@ export default function StudentResultPortalPage() {
                   {result.releaseLevel === "public_key" ? "Gabarito Oficial" : "Desempenho por Questão"}
                 </h3>
                 <div className="grid sm:grid-cols-2 gap-2">
-                  {result.answerKey.map((item) => (
-                    <div
-                      key={item.order}
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs flex items-center justify-between"
-                    >
-                      <span className="font-bold">Q.{item.order}</span>
-                      <span>Gabarito: {formatAnswer(item.correctAnswer)}</span>
-                      {"studentAnswer" in item && item.studentAnswer !== undefined ? (
-                        <span className="font-semibold text-indigo-700">
-                          Sua resp.: {formatAnswer(item.studentAnswer)}
+                  {result.answerKey.map((item) => {
+                    const hasStudentData = "studentAnswer" in item;
+                    const studentText = hasStudentData
+                      ? formatStudentAnswer(item.studentAnswer, item.type)
+                      : "";
+                    const isBlank =
+                      hasStudentData &&
+                      (studentText === "Em branco" || studentText === "—");
+                    const isCorrect =
+                      "isCorrect" in item && typeof item.isCorrect === "boolean"
+                        ? item.isCorrect
+                        : undefined;
+                    const earned =
+                      "earnedPoints" in item && typeof item.earnedPoints === "number"
+                        ? item.earnedPoints
+                        : undefined;
+                    const rowTone = item.annulled
+                      ? "bg-indigo-50/70 border-indigo-200"
+                      : item.type === "open"
+                        ? "bg-white border-slate-200"
+                        : isCorrect === true
+                          ? "bg-emerald-50/60 border-emerald-200"
+                          : hasStudentData && isCorrect === false && !isBlank
+                            ? "bg-rose-50/60 border-rose-200"
+                            : "bg-white border-slate-200";
+
+                    return (
+                      <div
+                        key={item.order}
+                        className={`border rounded-lg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${rowTone}`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          {item.annulled ? (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
+                              ✓
+                            </span>
+                          ) : item.type !== "open" && isCorrect === true ? (
+                            <span
+                              title="Acertou"
+                              className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-600 text-white"
+                            >
+                              <Check className="w-3 h-3" />
+                            </span>
+                          ) : item.type !== "open" && hasStudentData && isCorrect === false ? (
+                            <span
+                              title="Errou"
+                              className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white"
+                            >
+                              <X className="w-3 h-3" />
+                            </span>
+                          ) : null}
+                          <span className="font-bold text-slate-900">Q.{item.order}</span>
+                        </div>
+                        <span className="text-slate-700">
+                          Gabarito:{" "}
+                          <strong className="text-slate-900">
+                            {formatCorrectAnswer(item.correctAnswer, item.type, item.annulled)}
+                          </strong>
                         </span>
-                      ) : null}
-                    </div>
-                  ))}
+                        {hasStudentData ? (
+                          <span
+                            className={`font-semibold ${
+                              item.type === "open"
+                                ? "text-slate-600"
+                                : isCorrect === true
+                                  ? "text-emerald-700"
+                                  : isBlank
+                                    ? "text-slate-500"
+                                    : "text-rose-700"
+                            }`}
+                          >
+                            Sua resp.: {studentText}
+                          </span>
+                        ) : null}
+                        {earned !== undefined ? (
+                          <span className="font-mono text-[11px] text-slate-600 ml-auto">
+                            {earned.toFixed(2)}/{item.points.toFixed(2)} pts
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}

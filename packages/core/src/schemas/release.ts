@@ -67,6 +67,8 @@ export interface FullSubmissionView {
     correctAnswer: unknown;
     studentAnswer?: unknown;
     earnedPoints?: number;
+    isCorrect?: boolean;
+    annulled?: boolean;
   }>;
   scanImageUrl?: string | null;
 }
@@ -107,6 +109,7 @@ export type ControlledStudentResult =
         type: "mc" | "tf" | "open";
         points: number;
         correctAnswer: unknown;
+        annulled?: boolean;
       }>;
     };
 
@@ -136,6 +139,7 @@ export function projectStudentResult(
         type: item.type,
         points: item.points,
         correctAnswer: item.correctAnswer,
+        annulled: item.annulled,
       })),
     };
   }

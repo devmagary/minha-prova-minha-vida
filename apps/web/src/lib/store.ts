@@ -1440,12 +1440,55 @@ export async function upsertGradingSubmission(
   return record;
 }
 
+export async function getSubmissionWithContext(
+  submissionId: string,
+  ownerEmail: string,
+): Promise<{
+  submission: GradingSubmissionDTO;
+  variation: PrintVariationDTO;
+  job: PrintJobDTO;
+} | null> {
+  const normalizedOwner = ownerEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  let jobId: string | null = null;
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT pv.print_job_id
+       FROM public.grading_submissions gs
+       JOIN public.print_variations pv ON pv.id = gs.variation_id
+       WHERE gs.id=$1 AND lower(gs.owner_email)=$2
+       LIMIT 1`,
+      [submissionId, normalizedOwner],
+    );
+    jobId = (rows[0]?.print_job_id as string | undefined) ?? null;
+  } else {
+    const state = readLocalState();
+    const sub = state.submissions.find(
+      (s) => s.id === submissionId && s.ownerEmail.toLowerCase() === normalizedOwner,
+    );
+    if (sub) {
+      const variation = state.printVariations.find((v) => v.id === sub.variationId);
+      jobId = variation?.printJobId ?? null;
+    }
+  }
+  if (!jobId) return null;
+  const details = await getPrintJobDetails(jobId, normalizedOwner);
+  if (!details) return null;
+  const submission = details.submissions.find((s) => s.id === submissionId);
+  if (!submission) return null;
+  const variation = details.variations.find((v) => v.id === submission.variationId);
+  if (!variation) return null;
+  return { submission, variation, job: details.job };
+}
+
 export async function updateSubmissionManual(
   submissionId: string,
   ownerEmail: string,
   patch: {
     studentId?: string | null;
     discursiveScore?: number;
+    objectiveScore?: number;
+    detectedAnswers?: unknown[];
     status?: "pending_review" | "confirmed";
     manualOverrides?: Record<string, unknown>;
   },
@@ -1459,16 +1502,42 @@ export async function updateSubmissionManual(
     );
     const r = rows[0];
     if (!r) return null;
-    const obj = Number(r.objective_score);
-    const maxDiscursive = Math.max(0, Number((Number(r.max_score) - obj).toFixed(2)));
+    const obj =
+      patch.objectiveScore !== undefined
+        ? Number(patch.objectiveScore.toFixed(2))
+        : Number(r.objective_score);
+    const maxScore = Number(r.max_score);
+    const maxDiscursive = Math.max(0, Number((maxScore - obj).toFixed(2)));
     const rawDisc = patch.discursiveScore !== undefined ? patch.discursiveScore : Number(r.discursive_score);
     const disc = Math.max(0, Math.min(rawDisc, maxDiscursive));
     const finalScore = Number((obj + disc).toFixed(2));
     const stId = patch.studentId !== undefined ? patch.studentId : r.student_id;
     const status = patch.status ?? r.status;
+    const detectedAnswers =
+      patch.detectedAnswers !== undefined ? patch.detectedAnswers : r.detected_answers;
+    const manualOverrides =
+      patch.manualOverrides !== undefined ? patch.manualOverrides : r.manual_overrides;
     await pool.query(
-      `UPDATE public.grading_submissions SET student_id=$2, discursive_score=$3, final_score=$4, status=$5 WHERE id=$1 AND lower(owner_email)=$6`,
-      [submissionId, stId, disc, finalScore, status, normalizedOwner],
+      `UPDATE public.grading_submissions
+       SET student_id=$2,
+           detected_answers=$3,
+           manual_overrides=$4,
+           objective_score=$5,
+           discursive_score=$6,
+           final_score=$7,
+           status=$8
+       WHERE id=$1 AND lower(owner_email)=$9`,
+      [
+        submissionId,
+        stId,
+        JSON.stringify(detectedAnswers),
+        JSON.stringify(manualOverrides),
+        obj,
+        disc,
+        finalScore,
+        status,
+        normalizedOwner,
+      ],
     );
     return {
       id: r.id,
@@ -1477,12 +1546,12 @@ export async function updateSubmissionManual(
       variationId: r.variation_id,
       variationCode: "",
       studentId: stId,
-      detectedAnswers: r.detected_answers,
-      manualOverrides: r.manual_overrides,
+      detectedAnswers,
+      manualOverrides,
       objectiveScore: obj,
       discursiveScore: disc,
       finalScore,
-      maxScore: Number(r.max_score),
+      maxScore,
       scanImageBase64: r.scan_image_path,
       status,
       gradedAt: new Date(r.graded_at).toISOString(),
@@ -1495,17 +1564,23 @@ export async function updateSubmissionManual(
   );
   if (idx < 0) return null;
   const prev = state.submissions[idx]!;
-  const maxDiscursive = Math.max(0, Number((prev.maxScore - prev.objectiveScore).toFixed(2)));
+  const obj =
+    patch.objectiveScore !== undefined
+      ? Number(patch.objectiveScore.toFixed(2))
+      : prev.objectiveScore;
+  const maxDiscursive = Math.max(0, Number((prev.maxScore - obj).toFixed(2)));
   const rawDisc = patch.discursiveScore !== undefined ? patch.discursiveScore : prev.discursiveScore;
   const disc = Math.max(0, Math.min(rawDisc, maxDiscursive));
-  const finalScore = Number((prev.objectiveScore + disc).toFixed(2));
+  const finalScore = Number((obj + disc).toFixed(2));
   const studentId = patch.studentId !== undefined ? patch.studentId : prev.studentId;
   const st = studentId ? state.students.find((s) => s.id === studentId) : undefined;
   const updated: GradingSubmissionDTO = {
     ...prev,
     studentId,
-    studentName: st?.fullName ?? prev.studentName,
-    enrollmentCode: st?.enrollmentCode ?? prev.enrollmentCode,
+    studentName: st?.fullName ?? (studentId === null ? null : prev.studentName),
+    enrollmentCode: st?.enrollmentCode ?? (studentId === null ? null : prev.enrollmentCode),
+    detectedAnswers: patch.detectedAnswers ?? prev.detectedAnswers,
+    objectiveScore: obj,
     discursiveScore: disc,
     finalScore,
     status: patch.status ?? prev.status,

@@ -10,6 +10,7 @@ export interface AnswerKeyQuestion {
   correctIndex?: number | null;
   tfKey?: boolean[];
   tfScoringOverride?: TFScoringMode;
+  annulled?: boolean;
 }
 
 export type QuestionResponseInput =
@@ -78,6 +79,25 @@ export function gradeSubmission(params: {
     const qMaxCents = Math.max(0, roundCents(q.points));
     maxCents += qMaxCents;
     const resp = responseByOrder.get(q.order);
+
+    if (q.annulled === true) {
+      if (q.type === "open") {
+        discursiveCents += qMaxCents;
+      } else {
+        objectiveCents += qMaxCents;
+      }
+      breakdown.push({
+        order: q.order,
+        questionId: q.questionId,
+        type: q.type,
+        maxPoints: fromCents(qMaxCents),
+        earnedPoints: fromCents(qMaxCents),
+        isCorrect: true,
+        needsReview: false,
+        reason: "annulled",
+      });
+      continue;
+    }
 
     if (q.type === "mc") {
       if (!resp || resp.type !== "mc") {
