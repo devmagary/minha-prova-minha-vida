@@ -1428,6 +1428,90 @@ export async function updateJobReleasePolicy(
   return updated;
 }
 
+export async function persistJobRegrade(params: {
+  jobId: string;
+  ownerEmail: string;
+  updatedVariations: Array<{ id: string; answerKey: PrintVariationDTO["answerKey"] }>;
+  updatedSubmissions: Array<{
+    id: string;
+    detectedAnswers: unknown[];
+    objectiveScore: number;
+    discursiveScore: number;
+    finalScore: number;
+    maxScore: number;
+    manualOverrides: Record<string, unknown>;
+  }>;
+}): Promise<void> {
+  const normalizedOwner = params.ownerEmail.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      for (const v of params.updatedVariations) {
+        await client.query(
+          `UPDATE public.print_variations SET answer_key=$2 WHERE id=$1 AND print_job_id=$3`,
+          [v.id, JSON.stringify(v.answerKey), params.jobId],
+        );
+      }
+      for (const s of params.updatedSubmissions) {
+        await client.query(
+          `UPDATE public.grading_submissions
+           SET detected_answers=$2,
+               objective_score=$3,
+               discursive_score=$4,
+               final_score=$5,
+               max_score=$6,
+               manual_overrides=$7
+           WHERE id=$1 AND lower(owner_email)=$8`,
+          [
+            s.id,
+            JSON.stringify(s.detectedAnswers),
+            s.objectiveScore,
+            s.discursiveScore,
+            s.finalScore,
+            s.maxScore,
+            JSON.stringify(s.manualOverrides),
+            normalizedOwner,
+          ],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  const state = readLocalState();
+  const varUpdates = new Map(params.updatedVariations.map((v) => [v.id, v.answerKey]));
+  const subUpdates = new Map(params.updatedSubmissions.map((s) => [s.id, s]));
+
+  state.printVariations = state.printVariations.map((v) => {
+    const nextKey = varUpdates.get(v.id);
+    return nextKey && v.printJobId === params.jobId ? { ...v, answerKey: nextKey } : v;
+  });
+
+  state.submissions = state.submissions.map((s) => {
+    const upd = subUpdates.get(s.id);
+    if (!upd || s.ownerEmail.toLowerCase() !== normalizedOwner) return s;
+    return {
+      ...s,
+      detectedAnswers: upd.detectedAnswers,
+      objectiveScore: upd.objectiveScore,
+      discursiveScore: upd.discursiveScore,
+      finalScore: upd.finalScore,
+      maxScore: upd.maxScore,
+      manualOverrides: upd.manualOverrides,
+    };
+  });
+
+  writeLocalState(state);
+}
+
 export async function upsertGradingSubmission(
   sub: Omit<GradingSubmissionDTO, "id" | "gradedAt">,
 ): Promise<GradingSubmissionDTO> {
