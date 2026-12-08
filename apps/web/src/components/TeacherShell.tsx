@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FileText,
   LogOut,
+  Shield,
   Users,
 } from "lucide-react";
 import {
@@ -42,6 +43,7 @@ export function TeacherShell({
   const pathname = usePathname();
   const router = useRouter();
   const [pendingCount, setPendingCount] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     const updateCount = () => {
@@ -49,7 +51,19 @@ export function TeacherShell({
     };
     updateCount();
     window.addEventListener(QUEUE_CHANGED_EVENT, updateCount);
-    return () => window.removeEventListener(QUEUE_CHANGED_EVENT, updateCount);
+    let active = true;
+    void fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { user?: { isAdmin?: boolean } } | null) => {
+        if (active && data?.user?.isAdmin) {
+          setIsAdmin(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      window.removeEventListener(QUEUE_CHANGED_EVENT, updateCount);
+    };
   }, []);
 
   async function handleLogout() {
@@ -79,6 +93,19 @@ export function TeacherShell({
           <div className="text-xs font-bold truncate">Painel do Professor</div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {isAdmin ? (
+            <Link
+              href="/admin"
+              className={`min-h-[44px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 ${
+                pathname.startsWith("/admin")
+                  ? "bg-amber-500 text-slate-950"
+                  : "text-amber-300 hover:bg-slate-800"
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>ADM</span>
+            </Link>
+          ) : null}
           <Link
             href="/so-gabarito"
             className={`min-h-[44px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 ${
@@ -150,6 +177,21 @@ export function TeacherShell({
               </Link>
             );
           })}
+          {isAdmin ? (
+            <Link
+              href="/admin"
+              className={`flex items-center justify-between gap-2 px-3 min-h-[44px] rounded-lg text-sm font-medium transition-colors ${
+                pathname === "/admin" || pathname.startsWith("/admin/")
+                  ? "bg-amber-500 text-slate-950"
+                  : "text-amber-300 hover:bg-slate-800 hover:text-amber-200"
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Shield className="w-4 h-4 shrink-0" />
+                Administração
+              </span>
+            </Link>
+          ) : null}
         </nav>
 
         <div className="p-3 border-t border-slate-800 space-y-1.5">

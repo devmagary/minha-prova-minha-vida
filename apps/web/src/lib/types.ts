@@ -165,3 +165,19 @@ export interface GradingSubmissionDTO {
   status: "pending_review" | "confirmed";
   gradedAt: string;
 }
+
+export interface AllowedTeacherExceptionDTO {
+  email: string;
+  note: string;
+  addedBy: string;
+  createdAt: string;
+}
+
+export interface AdminTeacherSummaryDTO {
+  email: string;
+  displayName: string;
+  isAdmin: boolean;
+  isException: boolean;
+  examCount: number;
+  jobCount: number;
+}

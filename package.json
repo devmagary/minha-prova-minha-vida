@@ -12,6 +12,7 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "test:e2e:improvements": "node scripts/e2e-improvements-pre-v2-3.mjs",
+    "test:e2e:admin": "node scripts/e2e-admin-and-auth.mjs",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "clean": "turbo run clean"

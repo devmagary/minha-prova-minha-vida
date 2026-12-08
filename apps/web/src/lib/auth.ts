@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
+import { isAdminEmail, parseAllowedEmailDomains, parseCsvList } from "@mpmv/core";
 
 export const SESSION_COOKIE_NAME = "mpmv_session";
 
@@ -24,6 +25,28 @@ export function getAllowedTeacherEmail(): string {
   const configured = (process.env.ALLOWED_TEACHER_EMAIL || "").trim().toLowerCase();
   if (configured) return configured;
   return isStrictProductionEnv() ? "" : "professor@local.dev";
+}
+
+export function getAdminEmails(): string[] {
+  const fromEnv = parseCsvList(process.env.ADMIN_EMAILS);
+  if (fromEnv.length > 0) return Array.from(new Set(fromEnv));
+  if (!isStrictProductionEnv()) {
+    const fallback = getAllowedTeacherEmail();
+    return fallback ? [fallback] : [];
+  }
+  return [];
+}
+
+export function isEmailAdmin(email: string): boolean {
+  return isAdminEmail(email, getAdminEmails());
+}
+
+export function getAllowedEmailDomains(): string[] {
+  return parseAllowedEmailDomains(process.env.ALLOWED_EMAIL_DOMAINS);
+}
+
+export function isEmailAllowlistEnforced(): boolean {
+  return isSupabaseConfigured() || process.env.ENFORCE_EMAIL_ALLOWLIST === "true";
 }
 
 export function getQrHmacSecret(): string {
@@ -69,6 +92,7 @@ export function verifyPasswordScrypt(password: string, stored: string): boolean 
 export interface SessionUser {
   email: string;
   mode: "local" | "supabase";
+  isAdmin: boolean;
 }
 
 export function createSignedSessionToken(email: string, ttlSeconds = 60 * 60 * 24 * 14): string {
@@ -111,7 +135,12 @@ export function verifySignedSessionToken(token: string | undefined | null): Sess
     if (!parsed.email || !parsed.exp || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
-    return { email: parsed.email.trim().toLowerCase(), mode: "local" };
+    const normalizedEmail = parsed.email.trim().toLowerCase();
+    return {
+      email: normalizedEmail,
+      mode: "local",
+      isAdmin: isEmailAdmin(normalizedEmail),
+    };
   } catch {
     return null;
   }
@@ -135,7 +164,8 @@ export async function getAuthenticatedTeacher(req?: NextRequest): Promise<Sessio
           data: { user },
         } = await client.auth.getUser(bearer);
         if (user?.email) {
-          return { email: user.email.toLowerCase(), mode: "supabase" };
+          const em = user.email.toLowerCase();
+          return { email: em, mode: "supabase", isAdmin: isEmailAdmin(em) };
         }
       } catch {
         // segue verificacao por cookie
@@ -168,7 +198,8 @@ export async function getAuthenticatedTeacher(req?: NextRequest): Promise<Sessio
         data: { user },
       } = await supabase.auth.getUser();
       if (user?.email) {
-        return { email: user.email.toLowerCase(), mode: "supabase" };
+        const em = user.email.toLowerCase();
+        return { email: em, mode: "supabase", isAdmin: isEmailAdmin(em) };
       }
     } catch {
       return null;

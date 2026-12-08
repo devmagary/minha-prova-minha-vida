@@ -6,10 +6,13 @@ import { createLayoutFromPreset } from "@mpmv/core";
 import {
   getAllowedTeacherEmail,
   hashPasswordScrypt,
+  isEmailAdmin,
   verifyLocalCredentials,
   verifyPasswordScrypt,
 } from "./auth";
 import type {
+  AdminTeacherSummaryDTO,
+  AllowedTeacherExceptionDTO,
   ClassDTO,
   ExamDTO,
   ExamGroupDTO,
@@ -39,6 +42,7 @@ interface LocalDatabaseState {
   quotas?: Record<string, { pdfCount: number; omrCount: number }>;
   users?: LocalUserRecord[];
   examGroups?: ExamGroupDTO[];
+  allowedExceptions?: AllowedTeacherExceptionDTO[];
 }
 
 const DATA_DIR = path.join(process.cwd(), ".local-storage");
@@ -382,21 +386,371 @@ export function authenticateLocalUser(email: string, password: string): boolean 
   return verifyLocalCredentials(normalized, password);
 }
 
-export function resetLocalUserPassword(email: string, newPassword?: string): { updated: boolean } {
+export async function upsertTeacherProfile(
+  email: string,
+  displayName?: string,
+  isVerified = true,
+): Promise<void> {
   const normalized = email.trim().toLowerCase();
+  if (!normalized || !normalized.includes("@")) return;
+  const cleanName = (displayName || normalized.split("@")[0] || "Professor").trim();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    await pool.query(
+      `INSERT INTO public.teacher_profiles (email, display_name, is_verified)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO UPDATE
+       SET display_name = CASE
+             WHEN coalesce(trim(public.teacher_profiles.display_name), '') = '' THEN EXCLUDED.display_name
+             ELSE public.teacher_profiles.display_name
+           END,
+           is_verified = public.teacher_profiles.is_verified OR EXCLUDED.is_verified`,
+      [normalized, cleanName, isVerified],
+    );
+    return;
+  }
   const state = readLocalState();
   const users = state.users ?? [];
-  const idx = users.findIndex((u) => u.email.toLowerCase() === normalized);
-  if (idx < 0 || !newPassword || newPassword.length < 6) {
-    return { updated: false };
+  if (!users.some((u) => u.email.toLowerCase() === normalized)) {
+    users.push({
+      email: normalized,
+      displayName: cleanName,
+      passwordHash: "",
+      createdAt: new Date().toISOString(),
+    });
+    state.users = users;
+    writeLocalState(state);
   }
-  users[idx] = {
-    ...users[idx]!,
-    passwordHash: hashPasswordScrypt(newPassword),
-  };
-  state.users = users;
+}
+
+export async function listAllowedTeacherExceptions(): Promise<AllowedTeacherExceptionDTO[]> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT email, note, added_by, created_at
+         FROM public.allowed_teacher_exceptions
+         ORDER BY created_at DESC`,
+      );
+      return rows.map((r) => ({
+        email: String(r.email).toLowerCase(),
+        note: String(r.note || ""),
+        addedBy: String(r.added_by || ""),
+        createdAt: new Date(r.created_at).toISOString(),
+      }));
+    } catch {
+      return [];
+    }
+  }
+  const state = readLocalState();
+  return [...(state.allowedExceptions ?? [])].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+}
+
+export async function addAllowedTeacherException(input: {
+  email: string;
+  addedBy: string;
+  note?: string;
+}): Promise<AllowedTeacherExceptionDTO> {
+  const email = input.email.trim().toLowerCase();
+  if (!email || !email.includes("@")) {
+    throw new Error("Informe um e-mail válido.");
+  }
+  const note = (input.note || "").trim().slice(0, 200);
+  const addedBy = input.addedBy.trim().toLowerCase();
+  const now = new Date().toISOString();
+
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `INSERT INTO public.allowed_teacher_exceptions (email, note, added_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO UPDATE
+       SET note = EXCLUDED.note, added_by = EXCLUDED.added_by
+       RETURNING email, note, added_by, created_at`,
+      [email, note, addedBy],
+    );
+    const r = rows[0]!;
+    return {
+      email: String(r.email).toLowerCase(),
+      note: String(r.note || ""),
+      addedBy: String(r.added_by || ""),
+      createdAt: new Date(r.created_at).toISOString(),
+    };
+  }
+
+  const state = readLocalState();
+  const list = state.allowedExceptions ?? [];
+  const next: AllowedTeacherExceptionDTO = { email, note, addedBy, createdAt: now };
+  const idx = list.findIndex((item) => item.email.toLowerCase() === email);
+  if (idx >= 0) {
+    list[idx] = next;
+  } else {
+    list.unshift(next);
+  }
+  state.allowedExceptions = list;
   writeLocalState(state);
-  return { updated: true };
+  return next;
+}
+
+export async function removeAllowedTeacherException(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const res = await pool.query(
+      `DELETE FROM public.allowed_teacher_exceptions WHERE lower(email) = $1`,
+      [normalized],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+  const state = readLocalState();
+  const prev = state.allowedExceptions ?? [];
+  const next = prev.filter((item) => item.email.toLowerCase() !== normalized);
+  if (next.length === prev.length) return false;
+  state.allowedExceptions = next;
+  writeLocalState(state);
+  return true;
+}
+
+export async function adminListAllTeachers(): Promise<AdminTeacherSummaryDTO[]> {
+  const exceptions = await listAllowedTeacherExceptions();
+  const excSet = new Set(exceptions.map((e) => e.email.toLowerCase()));
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`
+      WITH all_emails AS (
+        SELECT lower(email) AS email, display_name FROM public.teacher_profiles
+        UNION
+        SELECT DISTINCT lower(owner_email) AS email, '' AS display_name FROM public.exams WHERE owner_email <> ''
+        UNION
+        SELECT DISTINCT lower(owner_email) AS email, '' AS display_name FROM public.print_jobs WHERE owner_email <> ''
+      ),
+      dedup AS (
+        SELECT email, max(display_name) AS display_name
+        FROM all_emails
+        GROUP BY email
+      )
+      SELECT d.email,
+             d.display_name,
+             (SELECT count(*) FROM public.exams e WHERE lower(e.owner_email) = d.email)::int AS exam_count,
+             (SELECT count(*) FROM public.print_jobs pj WHERE lower(pj.owner_email) = d.email)::int AS job_count
+      FROM dedup d
+      ORDER BY d.email ASC
+    `);
+    return rows.map((r) => {
+      const email = String(r.email).toLowerCase();
+      return {
+        email,
+        displayName: String(r.display_name || email.split("@")[0] || "Professor"),
+        isAdmin: isEmailAdmin(email),
+        isException: excSet.has(email),
+        examCount: Number(r.exam_count ?? 0),
+        jobCount: Number(r.job_count ?? 0),
+      };
+    });
+  }
+
+  const state = readLocalState();
+  const map = new Map<string, { displayName: string; examCount: number; jobCount: number }>();
+  for (const u of state.users ?? []) {
+    const em = u.email.toLowerCase();
+    map.set(em, { displayName: u.displayName || em.split("@")[0] || "Professor", examCount: 0, jobCount: 0 });
+  }
+  for (const e of state.exams) {
+    const em = e.ownerEmail.toLowerCase();
+    const cur = map.get(em) ?? { displayName: em.split("@")[0] || "Professor", examCount: 0, jobCount: 0 };
+    cur.examCount += 1;
+    map.set(em, cur);
+  }
+  for (const pj of state.printJobs) {
+    const em = pj.ownerEmail.toLowerCase();
+    const cur = map.get(em) ?? { displayName: em.split("@")[0] || "Professor", examCount: 0, jobCount: 0 };
+    cur.jobCount += 1;
+    map.set(em, cur);
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([email, info]) => ({
+      email,
+      displayName: info.displayName,
+      isAdmin: isEmailAdmin(email),
+      isException: excSet.has(email),
+      examCount: info.examCount,
+      jobCount: info.jobCount,
+    }));
+}
+
+export async function adminListAllExams(): Promise<
+  Array<{
+    id: string;
+    ownerEmail: string;
+    title: string;
+    itemsCount: number;
+    targetTotalScore: number;
+    paperSize: string;
+    preset: string;
+    printJobCount: number;
+    createdAt: string;
+    updatedAt: string;
+  }>
+> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`
+      SELECT e.id, e.owner_email, e.title, e.target_total_score, e.layout_config, e.created_at, e.updated_at,
+             (SELECT count(*) FROM public.exam_questions eq WHERE eq.exam_id = e.id)::int AS items_count,
+             (SELECT count(*) FROM public.print_jobs pj WHERE pj.exam_id = e.id)::int AS print_job_count
+      FROM public.exams e
+      ORDER BY e.updated_at DESC
+    `);
+    return rows.map((r) => ({
+      id: r.id,
+      ownerEmail: String(r.owner_email || "").toLowerCase(),
+      title: String(r.title || "Sem título"),
+      itemsCount: Number(r.items_count ?? 0),
+      targetTotalScore: Number(r.target_total_score ?? 0),
+      paperSize: String(r.layout_config?.paperSize || "a4"),
+      preset: String(r.layout_config?.preset || "standard_2col"),
+      printJobCount: Number(r.print_job_count ?? 0),
+      createdAt: new Date(r.created_at).toISOString(),
+      updatedAt: new Date(r.updated_at).toISOString(),
+    }));
+  }
+
+  const state = readLocalState();
+  return [...state.exams]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .map((e) => ({
+      id: e.id,
+      ownerEmail: e.ownerEmail.toLowerCase(),
+      title: e.title,
+      itemsCount: e.items.length,
+      targetTotalScore: e.targetTotalScore,
+      paperSize: e.layoutConfig?.paperSize || "a4",
+      preset: e.layoutConfig?.preset || "standard_2col",
+      printJobCount: state.printJobs.filter((pj) => pj.examId === e.id).length,
+      createdAt: e.createdAt,
+      updatedAt: e.updatedAt,
+    }));
+}
+
+export async function adminListAllPrintJobs(): Promise<
+  Array<PrintJobDTO & { submissionCount: number; pendingReviewCount: number }>
+> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`
+      SELECT pj.*,
+             (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id)::int AS sub_count,
+             (SELECT count(*) FROM public.grading_submissions gs JOIN public.print_variations pv ON pv.id = gs.variation_id WHERE pv.print_job_id = pj.id AND gs.status = 'pending_review')::int AS pending_count
+      FROM public.print_jobs pj
+      ORDER BY pj.created_at DESC
+    `);
+    return rows.map((r) => ({
+      id: r.id,
+      ownerEmail: String(r.owner_email || "").toLowerCase(),
+      publicJobCode: r.public_job_code,
+      examId: r.exam_id,
+      classId: r.class_id,
+      title: r.title,
+      isAnswerSheetOnly: r.is_answer_sheet_only,
+      randomizationMode: r.randomization_mode,
+      tfScoringMode: r.tf_scoring_mode,
+      totalVariations: r.total_variations,
+      frozenLayout: r.frozen_layout,
+      frozenAnswerSheetSpec: r.frozen_answer_sheet_spec,
+      releaseLevel: r.release_level,
+      releaseAt: r.release_at ? new Date(r.release_at).toISOString() : null,
+      pdfStoragePath: r.pdf_storage_path,
+      createdAt: new Date(r.created_at).toISOString(),
+      submissionCount: Number(r.sub_count ?? 0),
+      pendingReviewCount: Number(r.pending_count ?? 0),
+    }));
+  }
+
+  const state = readLocalState();
+  return [...state.printJobs]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((j) => {
+      const varIds = new Set(state.printVariations.filter((v) => v.printJobId === j.id).map((v) => v.id));
+      const jobSubs = state.submissions.filter((s) => varIds.has(s.variationId));
+      return {
+        ...j,
+        ownerEmail: j.ownerEmail.toLowerCase(),
+        submissionCount: jobSubs.length,
+        pendingReviewCount: jobSubs.filter((s) => s.status === "pending_review").length,
+      };
+    });
+}
+
+export async function adminGetExamById(id: string): Promise<ExamDTO | null> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`SELECT owner_email FROM public.exams WHERE id=$1 LIMIT 1`, [id]);
+    const owner = rows[0]?.owner_email;
+    if (!owner) return null;
+    return getExamById(id, String(owner), { internalUnmasked: true });
+  }
+  const state = readLocalState();
+  const found = state.exams.find((e) => e.id === id);
+  if (!found) return null;
+  return getExamById(id, found.ownerEmail, { internalUnmasked: true });
+}
+
+export async function adminGetPrintJobDetails(jobIdOrCode: string) {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT owner_email FROM public.print_jobs WHERE id::text=$1 OR lower(public_job_code)=lower($1) LIMIT 1`,
+      [jobIdOrCode],
+    );
+    const owner = rows[0]?.owner_email;
+    if (!owner) return null;
+    return getPrintJobDetails(jobIdOrCode, String(owner));
+  }
+  const state = readLocalState();
+  const found = state.printJobs.find(
+    (j) => j.id === jobIdOrCode || j.publicJobCode.toLowerCase() === jobIdOrCode.toLowerCase(),
+  );
+  if (!found) return null;
+  return getPrintJobDetails(jobIdOrCode, found.ownerEmail);
+}
+
+export async function adminDeleteExam(
+  id: string,
+  options?: { deleteJobs?: boolean },
+): Promise<{ deleted: boolean; deletedJobIds: string[] }> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(`SELECT owner_email FROM public.exams WHERE id=$1 LIMIT 1`, [id]);
+    const owner = rows[0]?.owner_email;
+    if (!owner) return { deleted: false, deletedJobIds: [] };
+    return deleteExam(id, String(owner), options);
+  }
+  const state = readLocalState();
+  const found = state.exams.find((e) => e.id === id);
+  if (!found) return { deleted: false, deletedJobIds: [] };
+  return deleteExam(id, found.ownerEmail, options);
+}
+
+export async function adminDeletePrintJob(jobIdOrCode: string): Promise<boolean> {
+  const pool = await getPgPoolIfReachable();
+  if (pool) {
+    const { rows } = await pool.query(
+      `SELECT owner_email FROM public.print_jobs WHERE id::text=$1 OR lower(public_job_code)=lower($1) LIMIT 1`,
+      [jobIdOrCode],
+    );
+    const owner = rows[0]?.owner_email;
+    if (!owner) return false;
+    return deletePrintJob(jobIdOrCode, String(owner));
+  }
+  const state = readLocalState();
+  const found = state.printJobs.find(
+    (j) => j.id === jobIdOrCode || j.publicJobCode.toLowerCase() === jobIdOrCode.toLowerCase(),
+  );
+  if (!found) return false;
+  return deletePrintJob(jobIdOrCode, found.ownerEmail);
 }
 
 function writeLocalState(state: LocalDatabaseState): void {
