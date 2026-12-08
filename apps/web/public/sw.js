@@ -1,5 +1,5 @@
-const STATIC_CACHE = "mpmv-static-v2";
-const PAGES_CACHE = "mpmv-pages-v2";
+const STATIC_CACHE = "mpmv-static-v3";
+const PAGES_CACHE = "mpmv-pages-v3";
 
 const PRECACHE_ASSETS = [
   "/manifest.webmanifest",

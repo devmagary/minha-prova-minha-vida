@@ -33,6 +33,7 @@ import {
 } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
 import { MathPreview } from "@/components/MathPreview";
+import { NumericInput } from "@/components/NumericInput";
 import { compressImageUnderLimit } from "@/lib/imageCompression";
 import type { ClassDTO, ExamDTO, ExamGroupDTO, ExamQuestionItemDTO, QuestionDTO } from "@/lib/types";
 
@@ -658,20 +659,20 @@ export default function ExamBuilderPage() {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Nota Alvo</label>
-              <input
-                type="number"
-                step="0.5"
-                min={0}
+              <NumericInput
                 value={exam.targetTotalScore}
-                onChange={(e) => {
-                  const nextTarget = Math.max(0, Number(e.target.value));
+                min={0}
+                max={1000}
+                step={0.5}
+                ariaLabel="Nota Alvo"
+                onChange={(nextTarget) => {
                   setExam({
                     ...exam,
                     targetTotalScore: nextTarget,
                     items: applyScoreDistribution(exam.items, nextTarget, exam.gradingMode),
                   });
                 }}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                className="w-full min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
               />
             </div>
             <div>
@@ -716,13 +717,14 @@ export default function ExamBuilderPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step="0.25"
-                    min={0}
+                  <NumericInput
                     value={it.points}
-                    onChange={(e) => updateItemScore(it.questionId, Number(e.target.value))}
-                    className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono text-right"
+                    min={0}
+                    max={1000}
+                    step={0.25}
+                    ariaLabel={`Pontos da questão ${idx + 1}`}
+                    onChange={(val) => updateItemScore(it.questionId, val)}
+                    className="w-20 min-h-[44px] border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono text-right bg-white"
                   />
                   <button
                     type="button"
@@ -970,21 +972,21 @@ export default function ExamBuilderPage() {
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Margem {label}
                   </label>
-                  <input
-                    type="number"
-                    step="0.1"
+                  <NumericInput
+                    value={exam.layoutConfig.marginsCm[side]}
                     min={0.4}
                     max={4}
-                    value={exam.layoutConfig.marginsCm[side]}
-                    onChange={(e) =>
+                    step={0.1}
+                    ariaLabel={`Margem ${label}`}
+                    onChange={(val) =>
                       updateLayout({
                         marginsCm: {
                           ...exam.layoutConfig.marginsCm,
-                          [side]: Math.max(0.4, Math.min(4, Number(e.target.value))),
+                          [side]: val,
                         },
                       })
                     }
-                    className="w-full border border-slate-300 rounded px-2 py-1 text-xs font-mono"
+                    className="w-full min-h-[44px] border border-slate-300 rounded px-2 py-1 text-xs font-mono bg-white"
                   />
                 </div>
               ))}
@@ -1071,13 +1073,15 @@ export default function ExamBuilderPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Quantidade de Modelos
                 </label>
-                <input
-                  type="number"
+                <NumericInput
+                  value={variationCount}
                   min={1}
                   max={200}
-                  value={variationCount}
-                  onChange={(e) => setVariationCount(Math.max(1, Number(e.target.value)))}
-                  className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs"
+                  step={1}
+                  integer
+                  showStepper
+                  ariaLabel="Quantidade de Modelos"
+                  onChange={setVariationCount}
                 />
               </div>
             ) : null}

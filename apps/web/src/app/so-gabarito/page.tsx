@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Download, ImagePlus, Trash2 } from "lucide-react";
 import { LAYOUT_PRESETS, type LayoutPresetId } from "@mpmv/core";
 import { TeacherShell } from "@/components/TeacherShell";
+import { NumericInput } from "@/components/NumericInput";
 import { compressImageUnderLimit } from "@/lib/imageCompression";
 import type { ClassDTO } from "@/lib/types";
 
@@ -48,7 +49,7 @@ export default function SoGabaritoPage() {
   }, []);
 
   function updateCount(nextCount: number) {
-    const clamped = Math.max(1, Math.min(30, nextCount));
+    const clamped = Math.max(1, Math.min(60, nextCount));
     setRows((prev) => {
       if (clamped <= prev.length) return prev.slice(0, clamped);
       const extra: KeyRow[] = Array.from({ length: clamped - prev.length }, (_, i) => ({
@@ -193,25 +194,27 @@ export default function SoGabaritoPage() {
               <option value="a5">A5</option>
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Qtd. Questões</label>
-            <input
-              type="number"
-              min={1}
-              max={30}
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="block text-xs font-semibold text-slate-600 mb-1">Qtd. Questões (até 60)</label>
+            <NumericInput
               value={rows.length}
-              onChange={(e) => updateCount(Number(e.target.value))}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+              min={1}
+              max={60}
+              step={1}
+              integer
+              showStepper
+              ariaLabel="Quantidade de questões"
+              onChange={updateCount}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2 lg:col-span-2">
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Modo Nominal (Turma) ou Avulso
             </label>
             <select
               value={classId}
               onChange={(e) => setClassId(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+              className="w-full min-h-[44px] border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
             >
               <option value="">Cartões Avulsos (vínculo na correção)</option>
               {classes.map((c) => (
@@ -222,17 +225,19 @@ export default function SoGabaritoPage() {
             </select>
           </div>
           {!classId ? (
-            <div className="lg:col-span-2">
+            <div className="sm:col-span-2 lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Qtd. Cartões Avulsos
               </label>
-              <input
-                type="number"
+              <NumericInput
+                value={copiesCount}
                 min={1}
                 max={200}
-                value={copiesCount}
-                onChange={(e) => setCopiesCount(Math.max(1, Number(e.target.value)))}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                step={1}
+                integer
+                showStepper
+                ariaLabel="Quantidade de cartões avulsos"
+                onChange={setCopiesCount}
               />
             </div>
           ) : null}
@@ -296,17 +301,17 @@ export default function SoGabaritoPage() {
               </select>
               <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
                 <span>Pontos:</span>
-                <input
-                  type="number"
-                  step="0.25"
-                  min={0}
+                <NumericInput
                   value={r.points}
-                  onChange={(e) => {
-                    const p = Number(e.target.value);
-                    setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, points: p } : row)));
-                  }}
-                  className="w-16 border border-slate-300 rounded px-2 py-1 text-xs text-slate-900"
+                  min={0}
+                  max={1000}
+                  step={0.25}
+                  ariaLabel={`Pontos da questão ${r.order}`}
                   title="Pontuação"
+                  onChange={(p) =>
+                    setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, points: p } : row)))
+                  }
+                  className="w-16 min-h-[44px] border border-slate-300 rounded px-2 py-1 text-xs text-slate-900 bg-white"
                 />
               </label>
               {r.type === "mc" ? (
