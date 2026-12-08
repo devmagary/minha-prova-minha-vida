@@ -1,45 +1,5 @@
 {
   "skills": {
-    "computer-vision-opencv": {
-      "commit": "7682ca77710e0971eab4e0ae5dddfa281aea0ba5",
-      "computedHash": "91752d0ea85cca91c07e09bdc2f0c2a814779e01e0f6cd817c6ae3a072ed725f",
-      "installMode": "copy",
-      "skillPath": "computer-vision-opencv/SKILL.md",
-      "source": "Mindrally/skills",
-      "sourceType": "github"
-    },
-    "expo-data-fetching": {
-      "commit": "88d9bd79f3fa8452a778fbac65bae162c0b32ce4",
-      "computedHash": "b9341ed3d50395ddf0dd09f8c81022ee303ad0947d7ff0acd38b7bf5ee8de20f",
-      "installMode": "copy",
-      "skillPath": "plugins/expo/skills/expo-data-fetching/SKILL.md",
-      "source": "expo/skills",
-      "sourceType": "github"
-    },
-    "expo-native-ui": {
-      "commit": "88d9bd79f3fa8452a778fbac65bae162c0b32ce4",
-      "computedHash": "7062d8239c825963bc4487678165c843594b9950276b18f1c5d48179414518eb",
-      "installMode": "copy",
-      "skillPath": "plugins/expo/skills/expo-native-ui/SKILL.md",
-      "source": "expo/skills",
-      "sourceType": "github"
-    },
-    "expo-router": {
-      "commit": "88d9bd79f3fa8452a778fbac65bae162c0b32ce4",
-      "computedHash": "9c3a05a145ceec25ccca5c733b9403b03c7174c60c48c017009c2c5a1a68c8cb",
-      "installMode": "copy",
-      "skillPath": "plugins/expo/skills/expo-router/SKILL.md",
-      "source": "expo/skills",
-      "sourceType": "github"
-    },
-    "fastapi": {
-      "commit": "05e6df7e906c3decba377c37548019973f40bf15",
-      "computedHash": "141f0146e357365d518029ccc74e5b0a256f9a352573c65856780995d1bea52c",
-      "installMode": "copy",
-      "skillPath": "fastapi/.agents/skills/fastapi/SKILL.md",
-      "source": "fastapi/fastapi",
-      "sourceType": "github"
-    },
     "nextjs-app-router-patterns": {
       "commit": "42203085cfc5736204bf0f6d436dff7e1da0bf3f",
       "computedHash": "39b84480d3a62355fd1199173dc70b97efe1daf6dbfae560cc7b85e127934a98",
@@ -109,14 +69,6 @@
       "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
       "installMode": "copy",
       "skillPath": "skills/react-best-practices/SKILL.md",
-      "source": "vercel-labs/agent-skills",
-      "sourceType": "github"
-    },
-    "vercel-react-native-skills": {
-      "commit": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
-      "computedHash": "4c160f1f4e623b989cadb71f42a0813be574d172acf5e32a6411c87f3e28c05a",
-      "installMode": "copy",
-      "skillPath": "skills/react-native-skills/SKILL.md",
       "source": "vercel-labs/agent-skills",
       "sourceType": "github"
     },
